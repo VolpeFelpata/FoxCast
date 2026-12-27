@@ -595,7 +595,7 @@
       try {
         const res = await fetch(`/state?id=${ID_PARAM}`, { cache: "no-store" });
         const data = await res.json();
-        if (data.version <= lastVersion) return;
+        if (data.version === lastVersion) return;
         lastVersion = data.version;
         switch (data.action) {
           case "load": loadStream(data); break;
