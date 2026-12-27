@@ -598,12 +598,27 @@ class MainActivity : AppCompatActivity() {
     private var scrollAnchor = 0
     private var lastBarToggle = 0L
 
+    private var topBarsShown = true
+    private var topBarsAnimator: android.animation.ValueAnimator? = null
+
+    /** La barra scorre fuori/dentro lo schermo e la pagina la segue. */
     private fun setTopBarsVisible(visible: Boolean) {
+        if (topBarsShown == visible) return
         val bars = findViewById<View>(R.id.topBars)
-        val wanted = if (visible) View.VISIBLE else View.GONE
-        if (bars.visibility == wanted) return
-        bars.visibility = wanted
+        if (bars.height == 0) return
+        topBarsShown = visible
         lastBarToggle = android.os.SystemClock.uptimeMillis()
+        val params = bars.layoutParams as ViewGroup.MarginLayoutParams
+        topBarsAnimator?.cancel()
+        topBarsAnimator = android.animation.ValueAnimator.ofInt(params.topMargin, if (visible) 0 else -bars.height).apply {
+            duration = 250
+            interpolator = android.view.animation.DecelerateInterpolator()
+            addUpdateListener {
+                params.topMargin = it.animatedValue as Int
+                bars.layoutParams = params
+            }
+            start()
+        }
     }
 
     /** Come in Firefox: la barra sparisce scorrendo la pagina e torna scorrendo indietro. */
