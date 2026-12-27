@@ -248,7 +248,20 @@
       }
     }
     function closeMenu() { menuPopup.classList.remove("open"); showOsd(true); }
+    // Un secondo tocco sullo stesso pulsante chiude il suo menu
+    let lastMenuButton = null, menuOwner = null;
+    document.addEventListener("click", (e) => {
+      const btn = e.target.closest && e.target.closest("button");
+      if (!btn || menuPopup.contains(btn)) return;
+      if (btn === menuOwner && menuPopup.classList.contains("open")) {
+        e.stopPropagation(); e.preventDefault(); menuOwner = null; closeMenu();
+        return;
+      }
+      lastMenuButton = btn;
+    }, true);
+
     function openMenu(title, items) {
+      menuOwner = lastMenuButton;
       menuTitle.textContent = title; menuList.innerHTML = "";
       items.forEach((it) => {
         const b = document.createElement("button"); b.type = "button";
