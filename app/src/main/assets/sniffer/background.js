@@ -111,6 +111,8 @@ function isSubPlaylist(url) {
 }
 
 function sendMedia(kind, url, tabId, format = "") {
+  // YouTube passa solo dal player ufficiale
+  if (/^https?:\/\/[^/]*(youtube\.com|googlevideo\.com)\//i.test(url)) return;
   if (isIgnoredUrl(url)) return;
   if (/\.m3u8(\?|$)/i.test(url)) tabsWithHls.add(tabId);
 
