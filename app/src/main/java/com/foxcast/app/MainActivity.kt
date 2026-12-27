@@ -1483,6 +1483,22 @@ class MainActivity : AppCompatActivity() {
             .show()
     }
 
+    /** Su YouTube si invia il link della pagina: lo riproduce il player ufficiale sul ricevitore. */
+    private fun castYouTubeIfOpen(): Boolean {
+        if (tabs.isEmpty() || activeTab().showHome) return false
+        val url = activeTab().url
+        val youTube = Regex("""^https?://((www|m|music)\.)?(youtube\.com/(watch\?(.*&)?v=|shorts/|live/|embed/)|youtu\.be/)[\w-]{11}""")
+        if (!youTube.containsMatchIn(url)) return false
+        if (currentActiveCode.isBlank()) {
+            Toast.makeText(this, "Prima tocca Connetti TV e inserisci il codice", Toast.LENGTH_LONG).show()
+            return true
+        }
+        server.castVideo(SniffedMedia(kind = "video", url = url, referer = "", userAgent = "", format = "youtube"))
+        openRemoteScreen()
+        Toast.makeText(this, "Video YouTube inviato!", Toast.LENGTH_SHORT).show()
+        return true
+    }
+
     private fun setupUiControls() {
         findViewById<Button>(R.id.btnPlaylists).setOnClickListener { playlistManager.show() }
 
@@ -1506,7 +1522,9 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        findViewById<Button>(R.id.btnSniffed).setOnClickListener { showSniffedVideosDialog() }
+        findViewById<Button>(R.id.btnSniffed).setOnClickListener {
+            if (!castYouTubeIfOpen()) showSniffedVideosDialog()
+        }
         findViewById<Button>(R.id.btnPairTv).setOnClickListener { showPairTvDialog() }
     }
 
