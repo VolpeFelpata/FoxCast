@@ -2,12 +2,14 @@ const VIDEO_EXT_RE = /\.(m3u8|mpd|mp4|webm|m4v)(\?.*)?$/i;
 const SUB_EXT_RE = /\.(vtt|srt)(\?.*)?$/i;
 
 // Esclude segmenti HLS/DASH, file di inizializzazione, solo audio e asset vari
-const IGNORE_URL_RE = /\.(ts|m4s|m4a|aac|mp3|ogg|wav|key|jpg|jpeg|png|webp|gif|svg|css|js|woff2?|json)(\?.*)?$/i;
+const IGNORE_URL_RE = /\.(m4s|m4a|aac|mp3|ogg|wav|key|jpg|jpeg|png|webp|gif|svg|css|js|woff2?|json)(\?.*)?$/i;
 const IGNORE_NAME_RE = /(?:^|\/)(init|blank|empty|pixel|spacer|preview|thumb|sprite|teaser)\.(mp4|m4s|webm)|\/(segments?|chunks?|frags?)\//i;
 
 // Solo MIME di veri video / manifest (esclude video/mp2t e video/iso.segment)
 const MIME_VIDEO_RE = /^(application\/vnd\.apple\.mpegurl|application\/x-mpegurl|application\/dash\+xml|video\/mp4|video\/webm|video\/x-m4v)\b/i;
-const MIME_IGNORE_RE = /(mp2t|iso\.segment|mpegts)/i;
+const MIME_IGNORE_RE = /iso\.segment/i;
+const TS_URL_RE = /\.ts(\?.*)?$/i;
+const TS_MIME_RE = /(mp2t|mpegts)/i;
 const MIME_SUB_RE = /^(text\/vtt|application\/x-subrip)\b/i;
 
 // Parametri dinamici da ignorare quando si controllano i duplicati
@@ -17,6 +19,7 @@ const VOLATILE_PARAMS = new Set([
 
 const requestHeadersMap = new Map();
 const tabThumbs = new Map();
+const tabsWithHls = new Set(); // in queste schede i .ts sono segmenti
 const tabSentKeys = new Map(); // tabId -> Set di URL normalizzati
 const tabMasterDirs = new Map(); // tabId -> Set di directory base che hanno già un master.m3u8
 
@@ -30,6 +33,7 @@ browser.tabs.onUpdated.addListener((tabId, changeInfo) => {
   if (changeInfo.status === "loading" && changeInfo.url) {
     tabSentKeys.delete(tabId);
     tabMasterDirs.delete(tabId);
+    tabsWithHls.delete(tabId);
   }
 });
 
@@ -37,6 +41,7 @@ browser.tabs.onRemoved.addListener((tabId) => {
   tabSentKeys.delete(tabId);
   tabMasterDirs.delete(tabId);
   tabThumbs.delete(tabId);
+  tabsWithHls.delete(tabId);
 });
 
 browser.runtime.onMessage.addListener((msg, sender) => {
@@ -105,8 +110,9 @@ function isSubPlaylist(url) {
   }
 }
 
-function sendMedia(kind, url, tabId) {
+function sendMedia(kind, url, tabId, format = "") {
   if (isIgnoredUrl(url)) return;
+  if (/\.m3u8(\?|$)/i.test(url)) tabsWithHls.add(tabId);
 
   const sentSet = getTabSet(tabSentKeys, tabId);
   const normKey = normalizeUrlKey(url);
@@ -130,6 +136,7 @@ function sendMedia(kind, url, tabId) {
   browser.runtime.sendNativeMessage("foxcast", {
     kind,
     url,
+    format,
     referer: h.referer || "",
     userAgent: h.userAgent || navigator.userAgent || "",
     cookie: h.cookie || "",
@@ -176,6 +183,17 @@ browser.webRequest.onHeadersReceived.addListener(
     const ct = ctHeader ? ctHeader.value.trim() : "";
 
     if (MIME_IGNORE_RE.test(ct)) return;
+
+    // Diretta .ts: flusso continuo (senza Content-Length) oppure link aperto direttamente.
+    // I segmenti HLS hanno di norma una lunghezza e arrivano dopo una playlist .m3u8.
+    if (TS_MIME_RE.test(ct) || TS_URL_RE.test(url.split("?")[0])) {
+      if (details.statusCode < 200 || details.statusCode >= 300 || /^text\//i.test(ct)) return;
+      const hasLength = headers.some((h) => h.name.toLowerCase() === "content-length" && Number(h.value) > 0);
+      if (details.type === "main_frame" || (!hasLength && !tabsWithHls.has(details.tabId))) {
+        sendMedia("video", url, details.tabId, "ts");
+      }
+      return;
+    }
 
     // Scarta MP4 minuscoli (es. clip vuote o tracker < 150 KB)
     if (/^video\/(mp4|webm|x-m4v)/i.test(ct)) {
