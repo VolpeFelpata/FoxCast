@@ -489,6 +489,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showHomeForActiveTab() {
+        setTopBarsVisible(true)
         if (tabs.isEmpty()) return
         val tab = activeTab()
         tab.showHome = true
@@ -566,31 +567,57 @@ class MainActivity : AppCompatActivity() {
         val parent = extBtn.parent as? ViewGroup
         val dp = { v: Int -> (v * resources.displayMetrics.density).toInt() }
 
-        btnTabs = Button(this).apply {
-            text = "[1]"
+        fun flat(label: String, size: Float, onClick: (View) -> Unit) = Button(this).apply {
+            text = label
+            textSize = size
+            setTextColor(Color.parseColor("#FBFBFE"))
+            background = null
             minWidth = 0
             minimumWidth = 0
-            setPadding(dp(8), 0, dp(8), 0)
-            textSize = 12f
-            setOnClickListener { showTabsDialog() }
+            setPadding(0, 0, 0, 0)
+            setOnClickListener(onClick)
         }
-
-        btnMenu = Button(this).apply {
-            text = "⋮"
-            minWidth = 0
-            minimumWidth = 0
-            setPadding(dp(10), 0, dp(10), 0)
-            textSize = 18f
-            setOnClickListener { showOverflowMenu(it) }
+        val btnNewTab = flat("+", 26f) { openNewTab(null) }
+        btnTabs = flat("1", 12f) { showTabsDialog() }.apply {
+            setBackgroundResource(R.drawable.bg_tabcount)
+            minHeight = 0
+            minimumHeight = 0
         }
+        btnMenu = flat("⋮", 22f) { showOverflowMenu(it) }
 
         if (parent != null) {
-            val lp = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                extBtn.layoutParams.height
-            )
-            parent.addView(btnTabs, lp)
-            parent.addView(btnMenu, lp)
+            parent.addView(btnNewTab, LinearLayout.LayoutParams(dp(42), dp(44)))
+            parent.addView(btnTabs, LinearLayout.LayoutParams(dp(26), dp(26)).apply {
+                marginStart = dp(6)
+                marginEnd = dp(6)
+            })
+            parent.addView(btnMenu, LinearLayout.LayoutParams(dp(36), dp(44)))
+        }
+    }
+
+    private var scrollAnchor = 0
+    private var lastBarToggle = 0L
+
+    private fun setTopBarsVisible(visible: Boolean) {
+        val bars = findViewById<View>(R.id.topBars)
+        val wanted = if (visible) View.VISIBLE else View.GONE
+        if (bars.visibility == wanted) return
+        bars.visibility = wanted
+        lastBarToggle = android.os.SystemClock.uptimeMillis()
+    }
+
+    /** Come in Firefox: la barra sparisce scorrendo la pagina e torna scorrendo indietro. */
+    private fun onPageScrolled(scrollY: Int) {
+        val delta = scrollY - scrollAnchor
+        val threshold = (24 * resources.displayMetrics.density).toInt()
+        // La pausa evita che il ridimensionamento della pagina faccia lampeggiare la barra
+        val settling = android.os.SystemClock.uptimeMillis() - lastBarToggle < 300
+        if (scrollY <= 5) {
+            if (!settling) setTopBarsVisible(true)
+            scrollAnchor = scrollY
+        } else if (abs(delta) > threshold) {
+            if (!settling && !urlInput.hasFocus()) setTopBarsVisible(delta < 0)
+            scrollAnchor = scrollY
         }
     }
 
@@ -1070,6 +1097,7 @@ class MainActivity : AppCompatActivity() {
         newSession.scrollDelegate = object : GeckoSession.ScrollDelegate {
             override fun onScrollChanged(session: GeckoSession, scrollX: Int, scrollY: Int) {
                 tab.scrollY = scrollY
+                if (tabs.getOrNull(activeTabIndex) === tab) onPageScrolled(scrollY)
             }
         }
 
@@ -1096,12 +1124,14 @@ class MainActivity : AppCompatActivity() {
         if (index !in tabs.indices) return
         activeTabIndex = index
         val tab = tabs[index]
+        setTopBarsVisible(true)
+        scrollAnchor = tab.scrollY
         geckoView.releaseSession()
         if (attachSession) {
             geckoView.setSession(tab.session)
         }
         btnSniffed.text = "Video (${tab.videos.size})"
-        btnTabs.text = "[${tabs.size}]"
+        btnTabs.text = "${tabs.size}"
         if (tab.showHome) {
             showHomeForActiveTab()
         } else {
@@ -1127,28 +1157,70 @@ class MainActivity : AppCompatActivity() {
             switchToTab((index - 1).coerceAtLeast(0))
         } else if (index < activeTabIndex) {
             activeTabIndex--
-            btnTabs.text = "[${tabs.size}]"
+            btnTabs.text = "${tabs.size}"
         } else {
-            btnTabs.text = "[${tabs.size}]"
+            btnTabs.text = "${tabs.size}"
         }
         removed.session.close()
     }
 
     private fun showTabsDialog() {
-        val labels = tabs.mapIndexed { i, tab ->
-            val mark = if (i == activeTabIndex) "✓ " else ""
-            val shortTitle = if (tab.title.length > 34) tab.title.take(31) + "..." else tab.title
-            val sub = if (tab.showHome) "Pagina iniziale" else if (tab.url.length > 44) tab.url.take(41) + "..." else tab.url
-            "$mark$shortTitle\n$sub"
-        }.toTypedArray()
-
-        AlertDialog.Builder(this)
-            .setTitle("Schede (${tabs.size})")
-            .setItems(labels) { _, idx -> switchToTab(idx) }
-            .setNeutralButton("+ Nuova scheda") { _, _ -> openNewTab(null) }
-            .setNegativeButton("Chiudi scheda") { _, _ -> closeTab(activeTabIndex) }
-            .setPositiveButton("Chiudi", null)
-            .show()
+        val dp = { v: Int -> (v * resources.displayMetrics.density).toInt() }
+        val dialog = android.app.Dialog(this, android.R.style.Theme_Material_NoActionBar)
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.parseColor("#1C1B22"))
+            setPadding(dp(12), dp(12), dp(12), dp(12))
+        }
+        root.addView(TextView(this).apply {
+            text = "Schede aperte (${tabs.size})"
+            textSize = 18f
+            setTextColor(Color.WHITE)
+            setPadding(dp(4), 0, 0, dp(12))
+        })
+        val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        tabs.forEachIndexed { i, tab ->
+            val card = LinearLayout(this).apply {
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(14), dp(10), dp(6), dp(10))
+                background = android.graphics.drawable.GradientDrawable().apply {
+                    setColor(Color.parseColor("#2F2E36"))
+                    cornerRadius = dp(12).toFloat()
+                    if (i == activeTabIndex) setStroke(dp(2), Color.parseColor("#F59E0B"))
+                }
+                setOnClickListener {
+                    dialog.dismiss()
+                    switchToTab(i)
+                }
+            }
+            card.addView(TextView(this).apply {
+                text = tab.title + "\n" + if (tab.showHome) "Pagina iniziale" else tab.url
+                setTextColor(Color.WHITE)
+                textSize = 13f
+                maxLines = 3
+            }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            card.addView(Button(this).apply {
+                text = "✕"
+                background = null
+                setTextColor(Color.WHITE)
+                setOnClickListener {
+                    dialog.dismiss()
+                    closeTab(i)
+                    showTabsDialog()
+                }
+            }, LinearLayout.LayoutParams(dp(48), dp(48)))
+            list.addView(card, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
+        }
+        root.addView(android.widget.ScrollView(this).apply { addView(list) }, LinearLayout.LayoutParams(-1, 0, 1f))
+        root.addView(Button(this).apply {
+            text = "+ Nuova scheda"
+            setOnClickListener {
+                dialog.dismiss()
+                openNewTab(null)
+            }
+        })
+        dialog.setContentView(root)
+        dialog.show()
     }
 
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
