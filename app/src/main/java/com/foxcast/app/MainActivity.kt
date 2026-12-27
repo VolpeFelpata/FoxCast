@@ -1066,6 +1066,7 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
+        newSession.promptDelegate = SelectPrompt(this)
         newSession.scrollDelegate = object : GeckoSession.ScrollDelegate {
             override fun onScrollChanged(session: GeckoSession, scrollX: Int, scrollY: Int) {
                 tab.scrollY = scrollY
