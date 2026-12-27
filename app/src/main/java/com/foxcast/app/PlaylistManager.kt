@@ -60,7 +60,8 @@ class PlaylistManager(
                 val jobs: List<Pair<String, () -> List<Channel>>> = if (src.optBoolean("xtream")) {
                     listOf(
                         "${id}Canali in diretta" to { loadXtream(src, false) },
-                        "${id}Film" to { loadXtream(src, true) }
+                        "${id}Film" to { loadXtream(src, true) },
+                        "${id}Serie TV" to { loadSeries(src) }
                     )
                 } else {
                     listOf(id to { download(src.optString("url")) { parseM3u(it) } })
@@ -273,7 +274,9 @@ class PlaylistManager(
                 Row(label, {
                     fetch(src.optString("id") + label, { loadXtream(src, movies) }) { showCategories("$name · $label", it) }
                 })
-            })
+            } + Row("Serie TV", {
+                fetch(src.optString("id") + "Serie TV", { loadSeries(src) }) { showCategories("$name · Serie TV", it) }
+            }))
         }
     }
 
@@ -365,6 +368,66 @@ class PlaylistManager(
         }
     }
 
+    // ---- Serie TV (Xtream): elenco serie, poi stagioni ed episodi ----
+
+    private fun apiUrl(src: JSONObject, action: String): String {
+        val user = URLEncoder.encode(src.optString("user"), "UTF-8")
+        val pass = URLEncoder.encode(src.optString("pass"), "UTF-8")
+        return "${src.optString("url")}/player_api.php?username=$user&password=$pass&action=$action"
+    }
+
+    private fun loadSeries(src: JSONObject): List<Channel> {
+        fun array(action: String) = JSONArray(download(apiUrl(src, action)) { it.readText() })
+        val cats = array("get_series_categories")
+        val groups = (0 until cats.length()).map { cats.getJSONObject(it) }
+            .associate { it.optString("category_id") to it.optString("category_name") }
+        val series = array("get_series")
+        return (0 until series.length()).map { i ->
+            val o = series.getJSONObject(i)
+            // "series:<lista>:<serie>" non e' un video: apre stagioni ed episodi
+            Channel(
+                o.optString("name"),
+                groups[o.optString("category_id")] ?: "Senza categoria",
+                "series:${src.optString("id")}:${o.optString("series_id")}"
+            )
+        }
+    }
+
+    private fun loadEpisodes(src: JSONObject, seriesId: String): List<Channel> {
+        val id = URLEncoder.encode(seriesId, "UTF-8")
+        val info = JSONObject(download(apiUrl(src, "get_series_info&series_id=$id")) { it.readText() })
+        val user = URLEncoder.encode(src.optString("user"), "UTF-8")
+        val pass = URLEncoder.encode(src.optString("pass"), "UTF-8")
+        // Secondo il server "episodes" e' un oggetto per stagione oppure un elenco di elenchi
+        val seasons: List<JSONArray> = when (val raw = info.opt("episodes")) {
+            is JSONObject -> raw.keys().asSequence().toList()
+                .sortedBy { it.toIntOrNull() ?: 0 }.mapNotNull { raw.optJSONArray(it) }
+            is JSONArray -> (0 until raw.length()).mapNotNull { raw.optJSONArray(it) }
+            else -> emptyList()
+        }
+        return seasons.flatMap { season ->
+            (0 until season.length()).map { i ->
+                val e = season.getJSONObject(i)
+                val number = e.optString("season", "1")
+                Channel(
+                    "S$number E${e.optString("episode_num")} · ${e.optString("title")}",
+                    "Stagione $number",
+                    "${src.optString("url")}/series/$user/$pass/${e.optString("id")}.${e.optString("container_extension", "mp4")}"
+                )
+            }
+        }
+    }
+
+    private fun openSeries(ch: Channel) {
+        val (_, sourceId, seriesId) = ch.url.split(":", limit = 3)
+        val src = objects("sources").firstOrNull { it.optString("id") == sourceId }
+        if (src == null) {
+            toast("La lista di questa serie non c'è più")
+            return
+        }
+        fetch("${sourceId}ep$seriesId", { loadEpisodes(src, seriesId) }) { showCategories(ch.name, it) }
+    }
+
     // ---- Categorie, canali, preferiti ----
 
     private fun showCategories(heading: String, channels: List<Channel>) {
@@ -396,6 +459,10 @@ class PlaylistManager(
     }
 
     private fun play(ch: Channel) {
+        if (ch.url.startsWith("series:")) {
+            openSeries(ch)
+            return
+        }
         val path = ch.url.substringBefore('?')
         val last = path.substringAfterLast('/')
         // .ts oppure link stile Xtream senza estensione (.../utente/password/123)
