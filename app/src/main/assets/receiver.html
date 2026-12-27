@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
   <title>FoxCast Player</title>
   <script src="https://cdn.jsdelivr.net/npm/hls.js@latest"></script>
+  <script src="https://cdn.jsdelivr.net/npm/mpegts.js@1.8.1/dist/mpegts.js"></script>
   <style>
     * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
     html, body {
@@ -188,6 +189,10 @@
 
     let lastVersion = 0;
     let hls = null;
+    let tsPlayer = null;
+    let tsRetryTimer = null;
+    let tsRetryCount = 0;
+    let payloadFormat = "";
     let manifestLoaded = false;
     let hasStartedPlayback = false;
     let fallbackUsed = false;
@@ -262,7 +267,7 @@
         body: JSON.stringify({
           stopped, paused: stopped ? true : !!video.paused,
           currentTime: stopped ? 0 : (isFinite(video.currentTime) ? video.currentTime : 0),
-          duration: stopped ? 0 : (isFinite(video.duration) && video.duration > 0 ? video.duration : 0)
+          duration: stopped || tsPlayer ? 0 : (isFinite(video.duration) && video.duration > 0 ? video.duration : 0)
         })
       }).catch(() => {});
     }
@@ -277,7 +282,8 @@
     }
     function updateProgress() {
       const dur = video.duration, cur = video.currentTime;
-      curTimeEl.textContent = fmtTime(cur); durTimeEl.textContent = fmtTime(dur);
+      curTimeEl.textContent = fmtTime(cur); durTimeEl.textContent = tsPlayer ? "LIVE" : fmtTime(dur);
+      if (tsPlayer) { playedBar.style.width = "100%"; seekThumb.style.left = "100%"; bufferedBar.style.width = "0%"; return; }
       if (isFinite(dur) && dur > 0) {
         const pct = Math.min(100, Math.max(0, (cur / dur) * 100));
         playedBar.style.width = pct + "%"; seekThumb.style.left = pct + "%";
@@ -288,7 +294,7 @@
     }
     function seekFromClientX(clientX) {
       const rect = progressWrap.getBoundingClientRect();
-      if (!rect.width || !isFinite(video.duration) || video.duration <= 0) return;
+      if (tsPlayer || !rect.width || !isFinite(video.duration) || video.duration <= 0) return;
       video.currentTime = Math.min(1, Math.max(0, (clientX - rect.left) / rect.width)) * video.duration;
       updateProgress(); showOsd(true); reportStatus();
     }
@@ -298,13 +304,13 @@
       else { video.pause(); showToast("⏸ Pausa"); }
     }
     function seekBy(delta) {
-      if (isStopped) return;
+      if (isStopped || tsPlayer) return;
       const maxDur = isFinite(video.duration) && video.duration > 0 ? video.duration : 1e9;
       video.currentTime = Math.min(maxDur, Math.max(0, (video.currentTime || 0) + delta));
       showToast(delta > 0 ? `+${delta}s` : `${delta}s`); showOsd(true); reportStatus();
     }
     function seekTo(pos) {
-      if (isStopped) return;
+      if (isStopped || tsPlayer) return;
       const maxDur = isFinite(video.duration) && video.duration > 0 ? video.duration : 1e9;
       video.currentTime = Math.min(maxDur, Math.max(0, Number(pos) || 0));
       updateProgress(); showOsd(true); reportStatus();
@@ -318,20 +324,34 @@
       hlsRetryCount = 0; clearTimeout(hlsRetryTimer); hideSpinner(); closeMenu(); clearExternalSubtitle();
       rawVttText = ""; currentSubOffset = 0;
       if (hls) { hls.destroy(); hls = null; }
+      destroyTs();
       try { video.pause(); } catch (_) {}
       video.removeAttribute("src"); try { video.load(); } catch (_) {}
       playerWrap.classList.remove("hide-cursor"); playerWrap.style.display = "none"; waiting.style.display = "flex";
       streamBadge.textContent = "Pronto"; reportTracks(); reportStatus(true);
     }
+    // iPadOS si presenta come "Macintosh": lo si riconosce dal touch
+    const IS_APPLE_TOUCH = /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+      (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+
+    function enterVideoFullscreen() {
+      if (!video.webkitEnterFullscreen) return false;
+      if (video.readyState < 1) { showToast("Attendi il caricamento del video"); return true; }
+      try { video.webkitEnterFullscreen(); return true; } catch (_) { return false; }
+    }
     function toggleFullscreen() {
       const doc = document;
-      if (!doc.fullscreenElement && !doc.webkitFullscreenElement) {
-        if (playerWrap.requestFullscreen) playerWrap.requestFullscreen().catch(() => {});
-        else if (playerWrap.webkitRequestFullscreen) playerWrap.webkitRequestFullscreen();
-      } else {
+      if (doc.fullscreenElement || doc.webkitFullscreenElement) {
         if (doc.exitFullscreen) doc.exitFullscreen().catch(() => {});
         else if (doc.webkitExitFullscreen) doc.webkitExitFullscreen();
+        return;
       }
+      // Su iPad/iPhone il fullscreen nativo del video e' quello affidabile in tutti i browser
+      if (IS_APPLE_TOUCH && enterVideoFullscreen()) return;
+      const fail = () => { if (!enterVideoFullscreen()) showToast("Schermo intero non supportato"); };
+      if (playerWrap.requestFullscreen) playerWrap.requestFullscreen().catch(fail);
+      else if (playerWrap.webkitRequestFullscreen) playerWrap.webkitRequestFullscreen();
+      else fail();
     }
     function reportTracks() {
       const audio = hls && hls.audioTracks ? hls.audioTracks.map((t, i) => ({ index: i, name: t.name || t.lang || `Audio ${i + 1}`, active: i === hls.audioTrack })) : [];
@@ -374,6 +394,49 @@
       return d.includes(".m3u8") || d.includes("/playlist/") || d.includes("/manifest") || d.includes("/master") || d.includes("m3u8") || d.includes("hls");
     }
 
+    function isLikelyTs(url) {
+      if (payloadFormat === "ts") return true;
+      let d = url;
+      try { d = decodeURIComponent(url); } catch (_) {}
+      return /\.ts($|\?|&)/i.test(d) || /[?&](output|extension|type)=(ts|mpegts)($|&)/i.test(d);
+    }
+    function destroyTs() {
+      clearTimeout(tsRetryTimer);
+      if (!tsPlayer) return;
+      const p = tsPlayer; tsPlayer = null;
+      try { p.destroy(); } catch (_) {}
+    }
+    function startTs(url, isProxy) {
+      destroyTs();
+      streamBadge.textContent = isProxy ? "LIVE TS Proxy" : "LIVE TS";
+      if (!window.mpegts || !mpegts.getFeatureList().mseLivePlayback) {
+        hideSpinner(); showDebugMsg("Questo browser non supporta le dirette .ts"); return;
+      }
+      if (!window.MediaSource) video.disableRemotePlayback = true;
+      const player = mpegts.createPlayer(
+        { type: "mpegts", isLive: true, url: new URL(url, window.location.href).href },
+        { enableStashBuffer: true, stashInitialSize: 384 * 1024, liveBufferLatencyChasing: false,
+          autoCleanupSourceBuffer: true, autoCleanupMaxBackwardDuration: 60, autoCleanupMinBackwardDuration: 30 }
+      );
+      tsPlayer = player;
+      const retry = (reason) => {
+        if (tsPlayer !== player || isStopped) return;
+        if (!isProxy && !hasStartedPlayback && tryProxyFallback(reason)) return;
+        destroyTs();
+        if (tsRetryCount >= 8) { hideSpinner(); showDebugMsg(`Diretta interrotta: ${reason}`); return; }
+        tsRetryCount++;
+        showDebugMsg(`${reason} — riconnessione ${tsRetryCount}/8...`);
+        showSpinnerDelayed(200);
+        tsRetryTimer = setTimeout(() => { if (!isStopped) startTs(url, isProxy); }, Math.min(5000, 1000 * tsRetryCount));
+      };
+      player.on(mpegts.Events.ERROR, (type, detail) => retry(`Errore ${detail || type}`));
+      player.on(mpegts.Events.LOADING_COMPLETE, () => retry("Flusso terminato"));
+      player.attachMediaElement(video);
+      player.load();
+      video.play().catch(() => {});
+      reportTracks(); reportStatus(false);
+    }
+
     function tryProxyFallback(reason) {
       if (fallbackUsed || !currentProxyUrl || currentProxyUrl === video.currentSrc) return false;
       fallbackUsed = true;
@@ -387,6 +450,9 @@
       manifestLoaded = false;
       hlsRetryCount = 0;
       if (hls) { hls.destroy(); hls = null; }
+      destroyTs();
+
+      if (isLikelyTs(url)) { tsRetryCount = 0; startTs(url, isProxy); return; }
 
       const shouldTryHls = Hls.isSupported() && (
         isLikelyHls(url) || !decodeURIComponent(url).toLowerCase().match(/\.(mp4|webm|m4v)(\?|$)/)
@@ -437,6 +503,7 @@
     function loadStream(payload) {
       isStopped = false; hasStartedPlayback = false; fallbackUsed = false;
       currentDirectUrl = payload.url || "";
+      payloadFormat = payload.format || "";
       currentProxyUrl = payload.proxyUrl || payload.url || "";
       waiting.style.display = "none"; playerWrap.style.display = "block";
       showSpinnerDelayed(150); clearExternalSubtitle(); closeMenu(); rawVttText = ""; currentSubOffset = 0;
@@ -449,7 +516,7 @@
     btnBackToCodePlayer.addEventListener("click", goBackToPairing);
     video.addEventListener("play", updatePlayUi);
     video.addEventListener("pause", updatePlayUi);
-    video.addEventListener("playing", () => { hasStartedPlayback = true; hideSpinner(); });
+    video.addEventListener("playing", () => { hasStartedPlayback = true; tsRetryCount = 0; hideSpinner(); });
     video.addEventListener("canplay", hideSpinner);
     video.addEventListener("waiting", () => showSpinnerDelayed(400));
     video.addEventListener("seeked", () => reportStatus());
@@ -458,7 +525,7 @@
     video.addEventListener("progress", updateProgress);
     video.addEventListener("loadedmetadata", () => { updateProgress(); reportStatus(); });
     video.addEventListener("error", () => {
-      if (isStopped || hls) return;
+      if (isStopped || hls || tsPlayer) return;
       const isProxy = (video.currentSrc || "").includes("/proxy");
       if (!hasStartedPlayback && !isProxy) tryProxyFallback("Errore stream diretto");
     });

@@ -18,7 +18,8 @@ data class SniffedMedia(
     val referer: String = "",
     val userAgent: String = "",
     val cookie: String = "",
-    val thumb: String = ""
+    val thumb: String = "",
+    val format: String = "" // "ts" per le dirette MPEG-TS
 )
 
 data class MediaTrack(
@@ -127,6 +128,7 @@ class LocalCastServer(
             .put("url", if (canTryDirect) media.url else proxiedUrl)
             .put("proxyUrl", proxiedUrl)
             .put("preferDirect", canTryDirect)
+            .put("format", media.format)
 
         s.pushCommand(payload)
     }
