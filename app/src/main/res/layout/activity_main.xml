@@ -5,11 +5,18 @@
     android:background="#0F1115"
     android:orientation="vertical">
 
+    <LinearLayout
+        android:id="@+id/topBars"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="#1C1B22"
+        android:orientation="vertical">
+
     <!-- Barra superiore: IP locale + pulsante codice TV -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:background="#1C2029"
+        android:background="#1C1B22"
         android:gravity="center_vertical"
         android:orientation="horizontal"
         android:paddingHorizontal="10dp"
@@ -55,10 +62,12 @@
         android:layout_height="wrap_content"
         android:gravity="center_vertical"
         android:orientation="horizontal"
-        android:padding="6dp">
+        android:paddingHorizontal="8dp"
+        android:paddingVertical="6dp">
 
         <Button
             android:id="@+id/btnBack"
+            android:visibility="gone"
             style="?attr/borderlessButtonStyle"
             android:layout_width="36dp"
             android:layout_height="38dp"
@@ -70,13 +79,16 @@
         <EditText
             android:id="@+id/urlInput"
             android:layout_width="0dp"
-            android:layout_height="38dp"
+            android:layout_height="44dp"
             android:layout_weight="1"
-            android:background="#1C2029"
-            android:hint="Inserisci URL..."
+            android:background="@drawable/bg_pill"
+            android:drawableStart="@android:drawable/ic_menu_search"
+            android:drawablePadding="8dp"
+            android:hint="Cerca o inserisci indirizzo"
+            android:selectAllOnFocus="true"
             android:imeOptions="actionGo"
             android:inputType="textUri"
-            android:paddingHorizontal="10dp"
+            android:paddingHorizontal="14dp"
             android:singleLine="true"
             android:textColor="#FFFFFF"
             android:textColorHint="#888888"
@@ -84,6 +96,7 @@
 
         <Button
             android:id="@+id/btnGo"
+            android:visibility="gone"
             android:layout_width="wrap_content"
             android:layout_height="38dp"
             android:layout_marginStart="4dp"
@@ -102,6 +115,8 @@
             android:paddingHorizontal="8dp"
             android:text="+Ext"
             android:textSize="12sp" />
+    </LinearLayout>
+
     </LinearLayout>
 
     <!-- Motore Firefox GeckoView -->
