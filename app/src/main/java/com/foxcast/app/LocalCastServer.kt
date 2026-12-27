@@ -159,6 +159,12 @@ class LocalCastServer(
         s.pushCommand(JSONObject().put("action", "volume").put("value", s.currentVolume))
     }
 
+    fun sendSubStyle(key: String, value: String, deviceId: String = activeDeviceId) {
+        getOrCreateSession(deviceId).pushCommand(
+            JSONObject().put("action", "sub_style").put("key", key).put("value", value)
+        )
+    }
+
     fun sendStop(deviceId: String = activeDeviceId) {
         val s = getOrCreateSession(deviceId)
         s.currentTime = 0.0
