@@ -6,6 +6,7 @@
   <title>FoxCast Player</title>
   <script src="https://cdn.jsdelivr.net/npm/hls.js@latest"></script>
   <script src="https://cdn.jsdelivr.net/npm/mpegts.js@1.8.1/dist/mpegts.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/dashjs@4.7.4/dist/dash.all.min.js"></script>
   <style>
     * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
     html, body {
@@ -474,6 +475,7 @@
       rawVttText = ""; currentSubOffset = 0;
       if (hls) { hls.destroy(); hls = null; }
       destroyTs();
+      destroyDash();
       try { video.pause(); } catch (_) {}
       video.removeAttribute("src"); try { video.load(); } catch (_) {}
       playerWrap.classList.remove("hide-cursor"); playerWrap.style.display = "none"; waiting.style.display = "flex";
@@ -549,6 +551,29 @@
       try { d = decodeURIComponent(url); } catch (_) {}
       return /\.ts($|\?|&)/i.test(d) || /[?&](output|extension|type)=(ts|mpegts)($|&)/i.test(d);
     }
+    let dashPlayer = null;
+    function destroyDash() {
+      if (!dashPlayer) return;
+      try { dashPlayer.reset(); } catch (_) {}
+      dashPlayer = null;
+    }
+    // DASH standard (.mpd) non protetto; YouTube usa solo il suo player ufficiale
+    function isDash(url) {
+      return /\.mpd($|\?)/i.test(url) && !/^https?:\/\/[^/]*(youtube\.com|googlevideo\.com|youtu\.be)\//i.test(url);
+    }
+    function startDash(url) {
+      streamBadge.textContent = "DASH";
+      if (!window.dashjs || !(window.MediaSource || window.ManagedMediaSource)) {
+        hideSpinner(); showDebugMsg("Questo browser non supporta DASH"); return;
+      }
+      dashPlayer = dashjs.MediaPlayer().create();
+      dashPlayer.on(dashjs.MediaPlayer.events.ERROR, (e) => {
+        hideSpinner();
+        showDebugMsg(`Errore DASH: ${(e.error && e.error.message) || "sorgente non riproducibile"}`);
+      });
+      dashPlayer.initialize(video, url, true);
+      reportTracks(); reportStatus(false);
+    }
     function destroyTs() {
       clearTimeout(tsRetryTimer);
       if (!tsPlayer) return;
@@ -600,7 +625,9 @@
       hlsRetryCount = 0;
       if (hls) { hls.destroy(); hls = null; }
       destroyTs();
+      destroyDash();
 
+      if (!isProxy && isDash(url)) { startDash(url); return; }
       if (isLikelyTs(url)) { tsRetryCount = 0; startTs(url, isProxy); return; }
 
       const shouldTryHls = Hls.isSupported() && (
@@ -676,7 +703,7 @@
     video.addEventListener("progress", updateProgress);
     video.addEventListener("loadedmetadata", () => { updateProgress(); reportStatus(); });
     video.addEventListener("error", () => {
-      if (isStopped || hls || tsPlayer) return;
+      if (isStopped || hls || tsPlayer || dashPlayer) return;
       const isProxy = (video.currentSrc || "").includes("/proxy");
       if (!hasStartedPlayback && !isProxy) tryProxyFallback("Errore stream diretto");
     });
