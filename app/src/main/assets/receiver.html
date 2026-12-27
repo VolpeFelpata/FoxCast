@@ -30,6 +30,8 @@
     #playerWrap.hide-cursor, #playerWrap.hide-cursor * { cursor: none !important; }
     video { width: 100%; height: 100%; object-fit: contain; background: #000; display: block; }
     video::cue { background: rgba(0, 0, 0, 0.76); color: #fff; font-size: 1.2em; }
+    #subOverlay { position: absolute; left: 5%; right: 5%; bottom: 8%; text-align: center; pointer-events: none; z-index: 5; line-height: 1.45; white-space: pre-line; }
+    #subOverlay span { border-radius: 4px; padding: 0.05em 0.35em; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
     #spinner {
       position: absolute; top: 50%; left: 50%; width: 58px; height: 58px; margin: -29px 0 0 -29px;
       border: 5px solid rgba(255, 255, 255, 0.18); border-top-color: #f59e0b; border-radius: 50%;
@@ -97,6 +99,7 @@
   <div id="playerWrap">
     <video id="player" autoplay playsinline crossorigin="anonymous"></video>
     <div id="spinner"></div>
+    <div id="subOverlay"></div>
     <div id="centerToast"></div>
     <div id="osd" class="visible">
       <div class="osd-top">
@@ -132,6 +135,7 @@
             <button id="btnQuality" class="ctrl" type="button">Auto</button>
             <button id="btnAudio" class="ctrl" type="button">Audio</button>
             <button id="btnSubs" class="ctrl" type="button">Sub</button>
+            <button id="btnSubStyle" class="ctrl" type="button">Aa</button>
             <button id="btnSpeed" class="ctrl" type="button">1x</button>
             <button id="btnFs" class="ctrl" type="button">⛶</button>
           </div>
@@ -254,6 +258,85 @@
       });
       menuPopup.classList.add("open"); showOsd(false);
     }
+    // ---- Stile dei sottotitoli ----
+    const SUB_OPTIONS = {
+      font: ["Carattere", [["Sans", "sans"], ["Serif", "serif"], ["Monospazio", "mono"], ["Arrotondato", "round"], ["Condensato", "narrow"]]],
+      weight: ["Stile", [["Normale", "normal"], ["Grassetto", "bold"], ["Corsivo", "italic"], ["Grassetto corsivo", "bolditalic"]]],
+      size: ["Grandezza", [["70%", 70], ["85%", 85], ["100%", 100], ["125%", 125], ["150%", 150], ["200%", 200]]],
+      color: ["Colore testo", [["Bianco", "255,255,255"], ["Giallo", "255,230,0"], ["Ciano", "0,230,255"], ["Verde", "90,255,120"]]],
+      textAlpha: ["Opacità testo", [["100%", 1], ["75%", 0.75], ["50%", 0.5]]],
+      bg: ["Colore sfondo", [["Nero", "0,0,0"], ["Grigio", "70,70,70"], ["Blu", "10,30,90"], ["Bianco", "255,255,255"]]],
+      bgAlpha: ["Opacità sfondo", [["Nessuno", 0], ["25%", 0.25], ["50%", 0.5], ["75%", 0.75], ["100%", 1]]],
+      edge: ["Bordo testo", [["Nessuno", "none"], ["Contorno", "outline"], ["Ombra", "shadow"]]],
+      pos: ["Posizione", [["Basso", "8%"], ["Medio", "22%"], ["Alto", "75%"]]]
+    };
+    const SUB_DEFAULT = { font: "sans", weight: "normal", size: 100, color: "255,255,255", textAlpha: 1, bg: "0,0,0", bgAlpha: 0.75, edge: "none", pos: "8%" };
+    const SUB_FONTS = { sans: "-apple-system, Roboto, Arial, sans-serif", serif: "Georgia, serif", mono: "Menlo, Courier, monospace",
+      round: "ui-rounded, 'Arial Rounded MT Bold', sans-serif", narrow: "'Avenir Next Condensed', 'Roboto Condensed', sans-serif-condensed, sans-serif" };
+    let subStyle = { ...SUB_DEFAULT };
+    try { Object.assign(subStyle, JSON.parse(localStorage.getItem("foxcast_substyle") || "{}")); } catch (_) {}
+
+    function setSubStyle(key, value) {
+      if (key === "reset") subStyle = { ...SUB_DEFAULT };
+      else {
+        const opt = SUB_OPTIONS[key] && SUB_OPTIONS[key][1].find((o) => String(o[1]) === String(value));
+        if (!opt) return;
+        subStyle[key] = opt[1];
+      }
+      try { localStorage.setItem("foxcast_substyle", JSON.stringify(subStyle)); } catch (_) {}
+      renderSubs(true);
+    }
+    function openSubStyleMenu() {
+      const items = Object.entries(SUB_OPTIONS).map(([key, [label, opts]]) => ({
+        label: `${label}: ${(opts.find((o) => o[1] === subStyle[key]) || ["-"])[0]}`,
+        // il menu si chiude dopo il click: il sottomenu va aperto subito dopo
+        onSelect: () => setTimeout(() => openMenu(label, opts.map(([name, v]) => ({
+          label: name, active: subStyle[key] === v,
+          onSelect: () => { setSubStyle(key, v); setTimeout(openSubStyleMenu, 0); }
+        }))), 0)
+      }));
+      items.push({ label: "Ripristina predefiniti", onSelect: () => setSubStyle("reset") });
+      openMenu("Stile sottotitoli", items);
+    }
+
+    // I sottotitoli vengono disegnati da noi, per avere lo stesso stile su ogni browser
+    const ownedTracks = new WeakSet();
+    let lastSubText = "";
+    function renderSubs(force) {
+      const overlay = document.getElementById("subOverlay");
+      const native = !!video.webkitDisplayingFullscreen;
+      const lines = [];
+      Array.from(video.textTracks).forEach((t) => {
+        if (t.kind !== "subtitles" && t.kind !== "captions") return;
+        if (native) { if (ownedTracks.has(t) && t.mode === "hidden") t.mode = "showing"; return; }
+        if (t.mode === "showing") { ownedTracks.add(t); t.mode = "hidden"; }
+        if (t.mode === "hidden" && ownedTracks.has(t)) {
+          Array.from(t.activeCues || []).forEach((c) => {
+            const clean = String(c.text || "").replace(/<[^>]+>/g, "").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&nbsp;/g, " ").replace(/&amp;/g, "&");
+            if (clean) lines.push(clean);
+          });
+        }
+      });
+      const text = lines.join("\n");
+      if (!force && text === lastSubText) return;
+      lastSubText = text;
+      overlay.textContent = "";
+      if (!text) return;
+      const s = subStyle, span = document.createElement("span");
+      span.textContent = text;
+      span.style.color = `rgba(${s.color},${s.textAlpha})`;
+      span.style.background = `rgba(${s.bg},${s.bgAlpha})`;
+      span.style.textShadow = s.edge === "outline" ? "-1px -1px 0 #000, 1px -1px 0 #000, -1px 1px 0 #000, 1px 1px 0 #000"
+        : s.edge === "shadow" ? "2px 2px 4px #000" : "none";
+      overlay.style.fontFamily = SUB_FONTS[s.font] || SUB_FONTS.sans;
+      overlay.style.fontWeight = s.weight.startsWith("bold") ? "700" : "400";
+      overlay.style.fontStyle = s.weight.endsWith("italic") ? "italic" : "normal";
+      overlay.style.fontSize = `calc(${s.size / 100} * clamp(16px, 3.2vw, 40px))`;
+      overlay.style.bottom = s.pos;
+      overlay.appendChild(span);
+    }
+    setInterval(() => renderSubs(false), 150);
+
     function goBackToPairing() {
       if (!isStopped) stopStream();
       if (RETURN_URL && /^https?:\/\//i.test(RETURN_URL)) window.location.href = RETURN_URL;
@@ -561,6 +644,7 @@
       if (rawVttText) items.push({ label: "Sottotitolo esterno (telefono)", active: !!activeExternalTrack, onSelect: () => mountExternalVtt(rawVttText) });
       openMenu("Sottotitoli", items);
     });
+    document.getElementById("btnSubStyle").addEventListener("click", openSubStyleMenu);
     btnSpeed.addEventListener("click", () => {
       openMenu("Velocità", [0.75, 1, 1.25, 1.5, 2].map((sp) => ({ label: `${sp}x`, active: Math.abs(video.playbackRate - sp) < 0.01, onSelect: () => { video.playbackRate = sp; btnSpeed.textContent = `${sp}x`; } })));
     });
@@ -607,6 +691,7 @@
           case "audio": if (hls && typeof data.index === "number") { hls.audioTrack = data.index; reportTracks(); } break;
           case "hls_sub": clearExternalSubtitle(); if (hls && typeof data.index === "number") { hls.subtitleTrack = data.index; hls.subtitleDisplay = data.index >= 0; reportTracks(); } break;
           case "ext_sub": if (data.url) loadExternalSub(data.url); break;
+          case "sub_style": setSubStyle(data.key, data.value); break;
           case "sub_offset": currentSubOffset = Number(data.offset || 0); if (rawVttText) mountExternalVtt(rawVttText); showToast(`Offset Sub: ${currentSubOffset}s`); break;
           case "clear_sub": clearExternalSubtitle(); rawVttText = ""; reportTracks(); break;
         }
