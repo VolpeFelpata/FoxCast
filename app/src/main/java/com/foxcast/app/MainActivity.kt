@@ -195,6 +195,7 @@ class MainActivity : AppCompatActivity() {
         server = LocalCastServer(8080, receiverHtml)
         try {
             server.start()
+            CastService.server = server
             androidx.core.content.ContextCompat.startForegroundService(this, android.content.Intent(this, CastService::class.java))
             val ip = getLocalIpAddress() ?: "IP-non-trovato"
             localServerUrl = "http://$ip:8080"
@@ -218,6 +219,7 @@ class MainActivity : AppCompatActivity() {
         setupExtensionPromptDelegate()
         setupUiControls()
         playlistManager.refreshAll()
+        requestBatteryExemption()
         val savedCode = getSharedPreferences("foxcast_pair", Context.MODE_PRIVATE).getString("code", "").orEmpty()
         if (savedCode.isNotBlank()) {
             currentActiveCode = savedCode
@@ -1290,6 +1292,21 @@ class MainActivity : AppCompatActivity() {
             server.castVideo(media)
             openRemoteScreen()
             Toast.makeText(this, "Canale inviato alla TV!", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    /** Senza esenzione Android limita la rete a schermo spento e il flusso si blocca. */
+    @android.annotation.SuppressLint("BatteryLife")
+    private fun requestBatteryExemption() {
+        val power = getSystemService(Context.POWER_SERVICE) as android.os.PowerManager
+        if (power.isIgnoringBatteryOptimizations(packageName)) return
+        runCatching {
+            startActivity(
+                android.content.Intent(
+                    android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                    android.net.Uri.parse("package:$packageName")
+                )
+            )
         }
     }
 
