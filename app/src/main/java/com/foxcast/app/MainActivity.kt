@@ -217,6 +217,12 @@ class MainActivity : AppCompatActivity() {
         installSnifferExtension()
         setupExtensionPromptDelegate()
         setupUiControls()
+        playlistManager.refreshAll()
+        val savedCode = getSharedPreferences("foxcast_pair", Context.MODE_PRIVATE).getString("code", "").orEmpty()
+        if (savedCode.isNotBlank()) {
+            currentActiveCode = savedCode
+            server.selectActiveDevice(savedCode)
+        }
 
         openNewTab(null)
         uiHandler.post(statusPollRunnable)
@@ -1275,7 +1281,21 @@ class MainActivity : AppCompatActivity() {
         return "https://www.google.com/search?q=${URLEncoder.encode(input, "UTF-8")}"
     }
 
+    private val playlistManager by lazy {
+        PlaylistManager(this) { media ->
+            if (currentActiveCode.isBlank()) {
+                Toast.makeText(this, "Prima tocca Connetti TV e inserisci il codice", Toast.LENGTH_LONG).show()
+                return@PlaylistManager
+            }
+            server.castVideo(media)
+            openRemoteScreen()
+            Toast.makeText(this, "Canale inviato alla TV!", Toast.LENGTH_SHORT).show()
+        }
+    }
+
     private fun setupUiControls() {
+        findViewById<Button>(R.id.btnPlaylists).setOnClickListener { playlistManager.show() }
+
         val navigate = {
             val raw = urlInput.text.toString().trim()
             if (raw.isNotEmpty() && tabs.isNotEmpty()) navigateActiveTab(raw)
@@ -1330,6 +1350,7 @@ class MainActivity : AppCompatActivity() {
                         runOnUiThread {
                             if (ok) {
                                 currentActiveCode = code
+                                getSharedPreferences("foxcast_pair", Context.MODE_PRIVATE).edit().putString("code", code).apply()
                                 server.selectActiveDevice(code)
                                 findViewById<TextView>(R.id.ipBanner).text = "TV attiva: #$code"
                                 remoteTvBadge.text = "TV #$code"
