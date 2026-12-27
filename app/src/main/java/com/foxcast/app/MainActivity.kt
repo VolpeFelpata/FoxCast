@@ -1217,7 +1217,8 @@ class MainActivity : AppCompatActivity() {
                                 referer = json.optString("referer"),
                                 userAgent = json.optString("userAgent"),
                                 cookie = json.optString("cookie"),
-                                thumb = json.optString("thumb")
+                                thumb = json.optString("thumb"),
+                                format = json.optString("format")
                             )
                             if (media.url.isNotBlank()) {
                                 runOnUiThread {
