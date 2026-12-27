@@ -595,44 +595,93 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private var scrollAnchor = 0
-    private var lastBarToggle = 0L
-
+    // ---- Barra che segue il dito ----
     private var topBarsShown = true
     private var topBarsAnimator: android.animation.ValueAnimator? = null
+    private var barTracking = false
+    private var barDragging = false
+    private var barStartX = 0f
+    private var barStartY = 0f
+    private var barLastY = 0f
+    private var barHidden = 0f // pixel di barra usciti dallo schermo
 
-    /** La barra scorre fuori/dentro lo schermo e la pagina la segue. */
+    /** Posizione a riposo: la pagina viene ridimensionata solo qui. */
     private fun setTopBarsVisible(visible: Boolean) {
-        if (topBarsShown == visible) return
         val bars = findViewById<View>(R.id.topBars)
         if (bars.height == 0) return
         topBarsShown = visible
-        lastBarToggle = android.os.SystemClock.uptimeMillis()
         val params = bars.layoutParams as ViewGroup.MarginLayoutParams
-        topBarsAnimator?.cancel()
-        topBarsAnimator = android.animation.ValueAnimator.ofInt(params.topMargin, if (visible) 0 else -bars.height).apply {
-            duration = 250
-            interpolator = android.view.animation.DecelerateInterpolator()
-            addUpdateListener {
-                params.topMargin = it.animatedValue as Int
-                bars.layoutParams = params
+        params.topMargin = if (visible) 0 else -bars.height
+        bars.layoutParams = params
+        bars.translationY = 0f
+        geckoView.translationY = 0f
+    }
+
+    /** Durante il gesto si usa la pagina a tutta altezza e si spostano insieme barra e pagina. */
+    private fun moveBars(hidden: Float) {
+        val bars = findViewById<View>(R.id.topBars)
+        barHidden = hidden.coerceIn(0f, bars.height.toFloat())
+        bars.translationY = bars.height - barHidden
+        geckoView.translationY = bars.height - barHidden
+    }
+
+    private fun trackTopBars(ev: MotionEvent) {
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                topBarsAnimator?.end()
+                geckoView.getLocationOnScreen(geckoLocation)
+                barTracking = !isRemoteOpen && tabs.isNotEmpty() && !activeTab().showHome &&
+                    ev.rawY >= geckoLocation[1] && ev.rawY <= geckoLocation[1] + geckoView.height
+                barDragging = false
+                barStartX = ev.rawX
+                barStartY = ev.rawY
+                barLastY = ev.rawY
             }
-            start()
+            MotionEvent.ACTION_POINTER_DOWN -> {
+                if (barDragging) settleBars()
+                barTracking = false
+                barDragging = false
+            }
+            MotionEvent.ACTION_MOVE -> {
+                if (!barTracking) return
+                val step = barLastY - ev.rawY // positivo = dito verso l'alto
+                if (!barDragging) {
+                    val dy = abs(ev.rawY - barStartY)
+                    val slop = android.view.ViewConfiguration.get(this).scaledTouchSlop
+                    // Il margine lascia al motore il tempo di riconoscere lo scorrimento (non un tocco)
+                    val vertical = dy > slop * 2 && dy > abs(ev.rawX - barStartX) * 1.5f
+                    val useful = if (topBarsShown) step > 0 else step < 0
+                    barLastY = ev.rawY
+                    if (!vertical || !useful) return
+                    val height = findViewById<View>(R.id.topBars).height
+                    val start = if (topBarsShown) 0f else height.toFloat()
+                    setTopBarsVisible(false)
+                    moveBars(start)
+                    barDragging = true
+                    return
+                }
+                barLastY = ev.rawY
+                moveBars(barHidden + step)
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                if (barDragging) settleBars()
+                barTracking = false
+                barDragging = false
+            }
         }
     }
 
-    /** Come in Firefox: la barra sparisce scorrendo la pagina e torna scorrendo indietro. */
-    private fun onPageScrolled(scrollY: Int) {
-        val delta = scrollY - scrollAnchor
-        val threshold = (24 * resources.displayMetrics.density).toInt()
-        // La pausa evita che il ridimensionamento della pagina faccia lampeggiare la barra
-        val settling = android.os.SystemClock.uptimeMillis() - lastBarToggle < 300
-        if (scrollY <= 5) {
-            if (!settling) setTopBarsVisible(true)
-            scrollAnchor = scrollY
-        } else if (abs(delta) > threshold) {
-            if (!settling && !urlInput.hasFocus()) setTopBarsVisible(delta < 0)
-            scrollAnchor = scrollY
+    /** Al rilascio la barra si aggancia alla posizione piu' vicina. */
+    private fun settleBars() {
+        val height = findViewById<View>(R.id.topBars).height.toFloat()
+        val show = barHidden < height / 2
+        topBarsAnimator = android.animation.ValueAnimator.ofFloat(barHidden, if (show) 0f else height).apply {
+            duration = 150
+            addUpdateListener { moveBars(it.animatedValue as Float) }
+            addListener(object : android.animation.AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: android.animation.Animator) = setTopBarsVisible(show)
+            })
+            start()
         }
     }
 
@@ -1112,7 +1161,6 @@ class MainActivity : AppCompatActivity() {
         newSession.scrollDelegate = object : GeckoSession.ScrollDelegate {
             override fun onScrollChanged(session: GeckoSession, scrollX: Int, scrollY: Int) {
                 tab.scrollY = scrollY
-                if (tabs.getOrNull(activeTabIndex) === tab) onPageScrolled(scrollY)
             }
         }
 
@@ -1140,7 +1188,6 @@ class MainActivity : AppCompatActivity() {
         activeTabIndex = index
         val tab = tabs[index]
         setTopBarsVisible(true)
-        scrollAnchor = tab.scrollY
         geckoView.releaseSession()
         if (attachSession) {
             geckoView.setSession(tab.session)
@@ -1239,6 +1286,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        trackTopBars(ev)
         if (!isRemoteOpen && tabs.isNotEmpty() && !activeTab().showHome) {
             val dp = { v: Int -> v * resources.displayMetrics.density }
             val threshold = dp(105)
