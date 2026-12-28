@@ -50,12 +50,12 @@ Browser Android basato sul motore di Firefox che invia i video a iPad, TV, compu
 
 ## 🚀 Installazione
 
-### Da una release
-Scarica l'APK (`arm64`) dalla sezione **Releases** e installalo.
+### Compila l'APK
+1. Apri **Actions → Build FoxCast APK → Run workflow**.
+2. A compilazione finita scarica l'artefatto `FoxCast-debug-apk`.
+3. Estrai lo zip e installa l'APK (`arm64`) sul telefono.
 
-### Compilazione
-- **Prova:** Actions → **Build FoxCast APK** → Run workflow
-- **Release firmata:** configura i secret `KEYSTORE_BASE64` e `KEYSTORE_PASSWORD` (alias della chiave: `foxcast`), poi Actions → **Release FoxCast** → Run workflow
+> Se l'aggiornamento viene rifiutato, disinstalla la versione precedente. Le liste salvate andranno reinserite.
 
 ### Pagina di abbinamento
 **Settings → Pages** → Branch `main`, cartella `/docs` → **Save**
