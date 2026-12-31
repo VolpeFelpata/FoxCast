@@ -62,7 +62,7 @@ class PlayerActivity : AppCompatActivity() {
 
         val item = MediaItem.Builder().setUri(Uri.parse(url))
         val path = url.substringBefore('?').lowercase()
-        if (path.endsWith(".m3u8")) item.setMimeType(MimeTypes.APPLICATION_M3U8)
+        if (url.contains("m3u8", ignoreCase = true)) item.setMimeType(MimeTypes.APPLICATION_M3U8)
         if (path.endsWith(".mpd")) item.setMimeType(MimeTypes.APPLICATION_MPD)
 
         val exo = ExoPlayer.Builder(this)
@@ -71,8 +71,16 @@ class PlayerActivity : AppCompatActivity() {
             .setSeekForwardIncrementMs(10_000)
             .build()
         exo.addListener(object : Player.Listener {
+            private var triedHls = false
             override fun onPlayerError(error: PlaybackException) {
-                Toast.makeText(this@PlayerActivity, "Errore di riproduzione: ${error.errorCodeName}", Toast.LENGTH_LONG).show()
+                // Molti link HLS non hanno ".m3u8" nell'indirizzo: si riprova come HLS
+                if (!triedHls && error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED) {
+                    triedHls = true
+                    exo.setMediaItem(item.setMimeType(MimeTypes.APPLICATION_M3U8).build())
+                    exo.prepare()
+                    return
+                }
+                Toast.makeText(this@PlayerActivity, "Errore: ${error.errorCodeName.removePrefix("ERROR_CODE_")}", Toast.LENGTH_LONG).show()
             }
         })
         player = exo
