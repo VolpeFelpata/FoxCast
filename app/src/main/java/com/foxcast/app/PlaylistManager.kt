@@ -473,6 +473,9 @@ class PlaylistManager(
                 format = if (isTs) "ts" else ""
             )
         )
-        dialog.dismiss()
+    }
+
+    fun close() {
+        if (::dialog.isInitialized && dialog.isShowing) dialog.dismiss()
     }
 }

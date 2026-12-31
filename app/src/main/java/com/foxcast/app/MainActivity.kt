@@ -220,6 +220,7 @@ class MainActivity : AppCompatActivity() {
         setupUiControls()
         playlistManager.refreshAll()
         requestBatteryExemption()
+        showHomeChooser()
         val savedCode = getSharedPreferences("foxcast_pair", Context.MODE_PRIVATE).getString("code", "").orEmpty()
         if (savedCode.isNotBlank()) {
             currentActiveCode = savedCode
@@ -1423,64 +1424,66 @@ class MainActivity : AppCompatActivity() {
     }
 
     private val playlistManager by lazy {
-        PlaylistManager(this) { media ->
-            if (currentActiveCode.isBlank()) {
-                Toast.makeText(this, "Prima tocca Connetti TV e inserisci il codice", Toast.LENGTH_LONG).show()
-                return@PlaylistManager
-            }
-            server.castVideo(media)
-            openRemoteScreen()
-            Toast.makeText(this, "Canale inviato alla TV!", Toast.LENGTH_SHORT).show()
-        }
+        PlaylistManager(this) { media -> playChoice(media) }
     }
 
-    /** Senza esenzione Android limita la rete a schermo spento e il flusso si blocca. */
-    @android.annotation.SuppressLint("BatteryLife")
-    private fun requestBatteryExemption() {
-        val power = getSystemService(Context.POWER_SERVICE) as android.os.PowerManager
-        if (power.isIgnoringBatteryOptimizations(packageName)) return
-        runCatching {
-            startActivity(
-                android.content.Intent(
-                    android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
-                    android.net.Uri.parse("package:$packageName")
-                )
-            )
-        }
-    }
+    private var homeDialog: android.app.Dialog? = null
 
-    private fun showSubStyleDialog() {
-        fun opts(vararg p: Pair<String, String>) = p.toList()
-        val menu = listOf(
-            Triple("Carattere", "font", opts("Sans" to "sans", "Serif" to "serif", "Monospazio" to "mono", "Arrotondato" to "round", "Condensato" to "narrow")),
-            Triple("Stile", "weight", opts("Normale" to "normal", "Grassetto" to "bold", "Corsivo" to "italic", "Grassetto corsivo" to "bolditalic")),
-            Triple("Grandezza", "size", opts("70%" to "70", "85%" to "85", "100%" to "100", "125%" to "125", "150%" to "150", "200%" to "200")),
-            Triple("Colore testo", "color", opts("Bianco" to "255,255,255", "Giallo" to "255,230,0", "Ciano" to "0,230,255", "Verde" to "90,255,120")),
-            Triple("Opacità testo", "textAlpha", opts("100%" to "1", "75%" to "0.75", "50%" to "0.5")),
-            Triple("Colore sfondo", "bg", opts("Nero" to "0,0,0", "Grigio" to "70,70,70", "Blu" to "10,30,90", "Bianco" to "255,255,255")),
-            Triple("Opacità sfondo", "bgAlpha", opts("Nessuno" to "0", "25%" to "0.25", "50%" to "0.5", "75%" to "0.75", "100%" to "1")),
-            Triple("Bordo testo", "edge", opts("Nessuno" to "none", "Contorno" to "outline", "Ombra" to "shadow")),
-            Triple("Posizione", "pos", opts("Basso" to "8%", "Medio" to "22%", "Alto" to "75%"))
-        )
-        val labels = (menu.map { it.first } + "Ripristina predefiniti").toTypedArray()
+    /** Chiede dove riprodurre: player interno o dispositivo collegato. */
+    private fun playChoice(media: SniffedMedia) {
         android.app.AlertDialog.Builder(this)
-            .setTitle("Stile sottotitoli")
-            .setItems(labels) { _, i ->
-                if (i == menu.size) {
-                    server.sendSubStyle("reset", "")
+            .setItems(arrayOf("Guarda su questo telefono", "Invia alla TV")) { _, which ->
+                if (which == 0) {
+                    PlayerActivity.open(this, media)
+                } else if (currentActiveCode.isBlank()) {
+                    Toast.makeText(this, "Prima apri Browser, tocca Connetti TV e inserisci il codice", Toast.LENGTH_LONG).show()
                 } else {
-                    val (title, key, values) = menu[i]
-                    android.app.AlertDialog.Builder(this)
-                        .setTitle(title)
-                        .setItems(values.map { it.first }.toTypedArray()) { _, j ->
-                            server.sendSubStyle(key, values[j].second)
-                            showSubStyleDialog()
-                        }
-                        .show()
+                    server.castVideo(media)
+                    playlistManager.close()
+                    homeDialog?.dismiss()
+                    openRemoteScreen()
+                    Toast.makeText(this, "Inviato alla TV!", Toast.LENGTH_SHORT).show()
                 }
             }
-            .setNegativeButton("Chiudi", null)
             .show()
+    }
+
+    /** Schermata iniziale: IPTV oppure Browser. */
+    private fun showHomeChooser() {
+        val dp = { v: Int -> (v * resources.displayMetrics.density).toInt() }
+        val dialog = android.app.Dialog(this, android.R.style.Theme_Material_NoActionBar)
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setBackgroundColor(Color.parseColor("#1C1B22"))
+            setPadding(dp(24), dp(24), dp(24), dp(24))
+        }
+        root.addView(TextView(this).apply {
+            text = "FoxCast"
+            textSize = 32f
+            gravity = Gravity.CENTER
+            setTextColor(Color.parseColor("#F59E0B"))
+            setPadding(0, 0, 0, dp(32))
+        })
+        fun card(label: String, onClick: () -> Unit) {
+            root.addView(TextView(this).apply {
+                text = label
+                textSize = 20f
+                gravity = Gravity.CENTER
+                setTextColor(Color.WHITE)
+                background = android.graphics.drawable.GradientDrawable().apply {
+                    setColor(Color.parseColor("#2F2E36"))
+                    cornerRadius = dp(20).toFloat()
+                }
+                setOnClickListener { onClick() }
+            }, LinearLayout.LayoutParams(-1, dp(150)).apply { bottomMargin = dp(16) })
+        }
+        card("📺  IPTV\nLe tue liste") { playlistManager.show() }
+        card("🌐  Browser\nNaviga e trasmetti") { dialog.dismiss() }
+        dialog.setContentView(root)
+        dialog.setOnCancelListener { finish() }
+        homeDialog = dialog
+        dialog.show()
     }
 
     /** Su YouTube si invia il link della pagina: lo riproduce il player ufficiale sul ricevitore. */
@@ -1650,13 +1653,11 @@ class MainActivity : AppCompatActivity() {
         }
 
         AlertDialog.Builder(this)
-            .setTitle("Invia video alla TV")
+            .setTitle("Scegli un video")
             .setAdapter(adapter) { _, idx ->
                 val video = tab.videos.getOrNull(idx) ?: return@setAdapter
                 try {
-                    server.castVideo(video)
-                    openRemoteScreen()
-                    Toast.makeText(this, "Video inviato alla TV!", Toast.LENGTH_SHORT).show()
+                    playChoice(video)
                 } catch (e: Exception) {
                     Toast.makeText(this, "Errore invio: ${e.message}", Toast.LENGTH_LONG).show()
                 }
