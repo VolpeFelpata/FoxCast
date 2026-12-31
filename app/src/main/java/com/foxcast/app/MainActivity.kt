@@ -1486,6 +1486,55 @@ class MainActivity : AppCompatActivity() {
         dialog.show()
     }
 
+    /** Senza esenzione Android limita la rete a schermo spento e il flusso si blocca. */
+    @android.annotation.SuppressLint("BatteryLife")
+    private fun requestBatteryExemption() {
+        val power = getSystemService(Context.POWER_SERVICE) as android.os.PowerManager
+        if (power.isIgnoringBatteryOptimizations(packageName)) return
+        runCatching {
+            startActivity(
+                android.content.Intent(
+                    android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                    android.net.Uri.parse("package:$packageName")
+                )
+            )
+        }
+    }
+
+    private fun showSubStyleDialog() {
+        fun opts(vararg p: Pair<String, String>) = p.toList()
+        val menu = listOf(
+            Triple("Carattere", "font", opts("Sans" to "sans", "Serif" to "serif", "Monospazio" to "mono", "Arrotondato" to "round", "Condensato" to "narrow")),
+            Triple("Stile", "weight", opts("Normale" to "normal", "Grassetto" to "bold", "Corsivo" to "italic", "Grassetto corsivo" to "bolditalic")),
+            Triple("Grandezza", "size", opts("70%" to "70", "85%" to "85", "100%" to "100", "125%" to "125", "150%" to "150", "200%" to "200")),
+            Triple("Colore testo", "color", opts("Bianco" to "255,255,255", "Giallo" to "255,230,0", "Ciano" to "0,230,255", "Verde" to "90,255,120")),
+            Triple("Opacità testo", "textAlpha", opts("100%" to "1", "75%" to "0.75", "50%" to "0.5")),
+            Triple("Colore sfondo", "bg", opts("Nero" to "0,0,0", "Grigio" to "70,70,70", "Blu" to "10,30,90", "Bianco" to "255,255,255")),
+            Triple("Opacità sfondo", "bgAlpha", opts("Nessuno" to "0", "25%" to "0.25", "50%" to "0.5", "75%" to "0.75", "100%" to "1")),
+            Triple("Bordo testo", "edge", opts("Nessuno" to "none", "Contorno" to "outline", "Ombra" to "shadow")),
+            Triple("Posizione", "pos", opts("Basso" to "8%", "Medio" to "22%", "Alto" to "75%"))
+        )
+        val labels = (menu.map { it.first } + "Ripristina predefiniti").toTypedArray()
+        android.app.AlertDialog.Builder(this)
+            .setTitle("Stile sottotitoli")
+            .setItems(labels) { _, i ->
+                if (i == menu.size) {
+                    server.sendSubStyle("reset", "")
+                } else {
+                    val (title, key, values) = menu[i]
+                    android.app.AlertDialog.Builder(this)
+                        .setTitle(title)
+                        .setItems(values.map { it.first }.toTypedArray()) { _, j ->
+                            server.sendSubStyle(key, values[j].second)
+                            showSubStyleDialog()
+                        }
+                        .show()
+                }
+            }
+            .setNegativeButton("Chiudi", null)
+            .show()
+    }
+
     /** Su YouTube si invia il link della pagina: lo riproduce il player ufficiale sul ricevitore. */
     private fun castYouTubeIfOpen(): Boolean {
         if (tabs.isEmpty() || activeTab().showHome) return false
