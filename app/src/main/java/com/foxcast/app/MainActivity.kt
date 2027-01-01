@@ -76,6 +76,8 @@ data class SuggestedExtension(
     val xpiUrl: String
 )
 
+private var sharedRuntime: GeckoRuntime? = null
+
 class MainActivity : AppCompatActivity() {
 
     private val pairingPageUrl = "https://volpefelpata.github.io/FoxCast/"
@@ -207,7 +209,9 @@ class MainActivity : AppCompatActivity() {
         val runtimeSettings = GeckoRuntimeSettings.Builder()
             .javaScriptEnabled(true)
             .build()
-        runtime = GeckoRuntime.create(this, runtimeSettings)
+        // GeckoView ammette un solo motore per processo, che puo' sopravvivere all'Activity
+        runtime = sharedRuntime
+            ?: GeckoRuntime.create(applicationContext, runtimeSettings).also { sharedRuntime = it }
 
         loadHistory()
 
