@@ -151,7 +151,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun activeTab(): BrowserTab = tabs[activeTabIndex]
 
-    private val backCallback = object : OnBackPressedCallback(false) {
+    private val backCallback = object : OnBackPressedCallback(true) {
         override fun handleOnBackPressed() {
             if (isRemoteOpen) {
                 closeRemoteScreen()
@@ -159,6 +159,9 @@ class MainActivity : AppCompatActivity() {
                 activeTab().session.goBack()
             } else if (tabs.isNotEmpty() && !activeTab().showHome) {
                 showHomeForActiveTab()
+            } else {
+                // Pagina iniziale del browser: si torna alla scelta IPTV / Browser
+                showHomeChooser()
             }
         }
     }
@@ -551,7 +554,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun updateBackEnabled() {
-        backCallback.isEnabled = isRemoteOpen || (tabs.isNotEmpty() && !activeTab().showHome)
+        backCallback.isEnabled = true
     }
 
     private fun openRemoteScreen() {
@@ -1079,7 +1082,7 @@ class MainActivity : AppCompatActivity() {
                     Toast.makeText(this, "Lista svuotata.", Toast.LENGTH_SHORT).show()
                 }
                 6 -> openRemoteScreen()
-                7 -> showHomeChooser(backExits = false)
+                7 -> showHomeChooser()
             }
             true
         }
