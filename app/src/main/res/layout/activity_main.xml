@@ -12,8 +12,9 @@
         android:background="#1C1B22"
         android:orientation="vertical">
 
-    <!-- Barra superiore: IP locale + pulsante codice TV -->
+    <!-- Riga non piu' visibile: il collegamento TV e' nella schermata iniziale -->
     <LinearLayout
+        android:visibility="gone"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:background="#1C1B22"
