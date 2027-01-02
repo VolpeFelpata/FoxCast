@@ -7,10 +7,14 @@ import android.graphics.Color
 import android.text.Editable
 import android.text.InputType
 import android.text.TextWatcher
+import android.view.Gravity
 import android.view.KeyEvent
-import android.widget.ArrayAdapter
+import android.view.View
+import android.view.ViewGroup
+import android.widget.BaseAdapter
 import android.widget.Button
 import android.widget.EditText
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ListView
 import android.widget.TextView
@@ -28,10 +32,17 @@ data class Channel(
     val group: String,
     val url: String,
     val userAgent: String = "",
-    val referer: String = ""
+    val referer: String = "",
+    val logo: String = "",
+    val tvgId: String = ""
 )
 
-private class Row(val label: String, val onClick: () -> Unit, val onLong: (() -> Unit)? = null)
+private class Row(
+    val label: String,
+    val onClick: () -> Unit,
+    val onLong: (() -> Unit)? = null,
+    val channel: Channel? = null
+)
 
 /** Gestore liste M3U e account Xtream: liste -> categorie -> canali. */
 class PlaylistManager(
@@ -48,7 +59,10 @@ class PlaylistManager(
     private lateinit var title: TextView
     private lateinit var action: Button
     private lateinit var search: EditText
-    private lateinit var adapter: ArrayAdapter<String>
+    private lateinit var adapter: BaseAdapter
+    private val epg = Epg()
+    private val logos = Logos()
+    private val epgRequested = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
 
     /** Chiamata all'avvio dell'app: riscarica tutte le liste salvate. */
     fun refreshAll() {
@@ -64,12 +78,13 @@ class PlaylistManager(
                         "${id}Serie TV" to { loadSeries(src) }
                     )
                 } else {
-                    listOf(id to { download(src.optString("url")) { parseM3u(it) } })
+                    listOf(id to { download(src.optString("url")) { parseM3u(it, src.optString("id")) } })
                 }
                 for ((key, job) in jobs) {
                     val list = runCatching(job).getOrNull()
                     if (list.isNullOrEmpty()) failed++ else {
                         store(key, list)
+                        if (key == id || key.endsWith("diretta")) loadEpg(src, list)
                         activity.runOnUiThread { cache[key] = list }
                     }
                 }
@@ -84,7 +99,7 @@ class PlaylistManager(
         runCatching {
             val arr = JSONArray(list.map {
                 JSONObject().put("n", it.name).put("g", it.group).put("u", it.url)
-                    .put("a", it.userAgent).put("r", it.referer)
+                    .put("a", it.userAgent).put("r", it.referer).put("l", it.logo).put("t", it.tvgId)
             })
             file(key).writeText(arr.toString())
         }
@@ -94,7 +109,7 @@ class PlaylistManager(
         val arr = JSONArray(file(key).readText())
         (0 until arr.length()).map {
             val o = arr.getJSONObject(it)
-            Channel(o.optString("n"), o.optString("g"), o.optString("u"), o.optString("a"), o.optString("r"))
+            Channel(o.optString("n"), o.optString("g"), o.optString("u"), o.optString("a"), o.optString("r"), o.optString("l"), o.optString("t"))
         }
     }.getOrNull()
 
@@ -129,7 +144,7 @@ class PlaylistManager(
             })
         }
         val list = ListView(activity)
-        adapter = ArrayAdapter(activity, android.R.layout.simple_list_item_1, ArrayList<String>())
+        adapter = rowAdapter()
         list.adapter = adapter
         list.setOnItemClickListener { _, _, i, _ -> shown.getOrNull(i)?.onClick?.invoke() }
         list.setOnItemLongClickListener { _, _, i, _ ->
@@ -181,8 +196,57 @@ class PlaylistManager(
         val q = search.text.toString().trim()
         shown.clear()
         shown.addAll(allRows.filter { it.label.contains(q, ignoreCase = true) })
-        adapter.clear()
-        adapter.addAll(shown.map { it.label })
+        adapter.notifyDataSetChanged()
+    }
+
+    private fun rowAdapter() = object : BaseAdapter() {
+        private val dp = { v: Int -> (v * activity.resources.displayMetrics.density).toInt() }
+        override fun getCount() = shown.size
+        override fun getItem(position: Int) = shown[position]
+        override fun getItemId(position: Int) = position.toLong()
+
+        override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
+            val box = convertView as? LinearLayout ?: LinearLayout(activity).apply {
+                gravity = Gravity.CENTER_VERTICAL
+                minimumHeight = dp(56)
+                setPadding(dp(4), dp(8), dp(4), dp(8))
+                addView(ImageView(activity), LinearLayout.LayoutParams(dp(48), dp(48)).apply { marginEnd = dp(12) })
+                val texts = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+                texts.addView(TextView(activity).apply { textSize = 16f; setTextColor(Color.WHITE) })
+                texts.addView(TextView(activity).apply { textSize = 12f; setTextColor(Color.LTGRAY) })
+                addView(texts, LinearLayout.LayoutParams(0, -2, 1f))
+            }
+            val row = shown[position]
+            val image = box.getChildAt(0) as ImageView
+            val texts = box.getChildAt(1) as LinearLayout
+            val channel = row.channel
+            image.visibility = if (channel == null) View.GONE else View.VISIBLE
+            logos.show(channel?.logo.orEmpty(), image)
+            (texts.getChildAt(0) as TextView).text = row.label
+            val guide = channel?.let { epg.describe(it) }.orEmpty()
+            (texts.getChildAt(1) as TextView).apply {
+                text = guide
+                visibility = if (guide.isEmpty()) View.GONE else View.VISIBLE
+            }
+            return box
+        }
+    }
+
+    /** Scarica la guida TV della lista, senza bloccare l'elenco dei canali. */
+    private fun loadEpg(src: JSONObject, channels: List<Channel>) {
+        val url = if (src.optBoolean("xtream")) {
+            val user = URLEncoder.encode(src.optString("user"), "UTF-8")
+            val pass = URLEncoder.encode(src.optString("pass"), "UTF-8")
+            "${src.optString("url")}/xmltv.php?username=$user&password=$pass"
+        } else {
+            prefs.getString("epg_${src.optString("id")}", "").orEmpty()
+        }
+        if (url.isBlank() || !epgRequested.add(url)) return // una volta per sessione
+        Thread {
+            runCatching { epg.load(url, channels) }
+                .onFailure { epgRequested.remove(url) }
+                .onSuccess { activity.runOnUiThread { if (::adapter.isInitialized) adapter.notifyDataSetChanged() } }
+        }.start()
     }
 
     private fun toast(msg: String) = Toast.makeText(activity, msg, Toast.LENGTH_LONG).show()
@@ -266,13 +330,13 @@ class PlaylistManager(
     private fun openSource(src: JSONObject) {
         val name = src.optString("name")
         if (!src.optBoolean("xtream")) {
-            fetch(src.optString("id"), { download(src.optString("url")) { parseM3u(it) } }) { showCategories(name, it) }
+            fetch(src.optString("id"), { download(src.optString("url")) { parseM3u(it, src.optString("id")) } }) { loadEpg(src, it); showCategories(name, it) }
             return
         }
         open {
             render(name, listOf("Canali in diretta" to false, "Film" to true).map { (label, movies) ->
                 Row(label, {
-                    fetch(src.optString("id") + label, { loadXtream(src, movies) }) { showCategories("$name · $label", it) }
+                    fetch(src.optString("id") + label, { loadXtream(src, movies) }) { if (!movies) loadEpg(src, it); showCategories("$name · $label", it) }
                 })
             } + Row("Serie TV", {
                 fetch(src.optString("id") + "Serie TV", { loadSeries(src) }) { showCategories("$name · Serie TV", it) }
@@ -318,19 +382,28 @@ class PlaylistManager(
         }
     }
 
-    private fun parseM3u(reader: BufferedReader): List<Channel> {
+    private fun parseM3u(reader: BufferedReader, sourceId: String): List<Channel> {
         val out = ArrayList<Channel>()
         val attr = Regex("""([\w-]+)="([^"]*)"""")
         var name = ""
         var group = ""
         var ua = ""
         var ref = ""
+        var logo = ""
+        var tvgId = ""
         reader.forEachLine { raw ->
             val line = raw.trim().removePrefix("\uFEFF")
             when {
+                line.startsWith("#EXTM3U", true) -> {
+                    val header = attr.findAll(line).associate { it.groupValues[1].lowercase() to it.groupValues[2] }
+                    val guide = (header["url-tvg"] ?: header["x-tvg-url"]).orEmpty().substringBefore(',').trim()
+                    prefs.edit().putString("epg_$sourceId", guide).apply()
+                }
                 line.startsWith("#EXTINF", true) -> {
                     val attrs = attr.findAll(line).associate { it.groupValues[1].lowercase() to it.groupValues[2] }
                     group = attrs["group-title"].orEmpty()
+                    logo = attrs["tvg-logo"].orEmpty()
+                    tvgId = attrs["tvg-id"].orEmpty()
                     // La virgola del nome e' la prima fuori dalle virgolette
                     name = attr.replace(line, "").substringAfter(",", "").trim()
                         .ifEmpty { attrs["tvg-name"].orEmpty() }
@@ -339,8 +412,8 @@ class PlaylistManager(
                 line.startsWith("#EXTVLCOPT:http-user-agent=", true) -> ua = line.substringAfter("=")
                 line.startsWith("#EXTVLCOPT:http-referrer=", true) -> ref = line.substringAfter("=")
                 line.startsWith("http", true) -> {
-                    out.add(Channel(name.ifEmpty { "Canale ${out.size + 1}" }, group.ifEmpty { "Senza categoria" }, line, ua, ref))
-                    name = ""; group = ""; ua = ""; ref = ""
+                    out.add(Channel(name.ifEmpty { "Canale ${out.size + 1}" }, group.ifEmpty { "Senza categoria" }, line, ua, ref, logo, tvgId))
+                    name = ""; group = ""; ua = ""; ref = ""; logo = ""; tvgId = ""
                 }
             }
         }
@@ -364,7 +437,10 @@ class PlaylistManager(
             val id = s.optString("stream_id")
             val path = if (movies) "movie/$user/$pass/$id.${s.optString("container_extension", "mp4")}"
                        else "live/$user/$pass/$id.ts"
-            Channel(s.optString("name"), groups[s.optString("category_id")] ?: "Senza categoria", "$base/$path")
+            Channel(
+                s.optString("name"), groups[s.optString("category_id")] ?: "Senza categoria", "$base/$path",
+                logo = s.optString("stream_icon"), tvgId = s.optString("epg_channel_id")
+            )
         }
     }
 
@@ -388,7 +464,8 @@ class PlaylistManager(
             Channel(
                 o.optString("name"),
                 groups[o.optString("category_id")] ?: "Senza categoria",
-                "series:${src.optString("id")}:${o.optString("series_id")}"
+                "series:${src.optString("id")}:${o.optString("series_id")}",
+                logo = o.optString("cover")
             )
         }
     }
@@ -439,19 +516,19 @@ class PlaylistManager(
 
     private fun showChannels(heading: String, channels: List<Channel>) {
         render(heading, channels.map { ch ->
-            Row(ch.name, { play(ch) }, { toggleFavorite(ch) })
+            Row(ch.name, { play(ch) }, { toggleFavorite(ch) }, ch)
         })
     }
 
     private fun favorites(): List<Channel> = objects("favorites").map {
-        Channel(it.optString("name"), "Preferiti", it.optString("url"), it.optString("ua"), it.optString("ref"))
+        Channel(it.optString("name"), "Preferiti", it.optString("url"), it.optString("ua"), it.optString("ref"), it.optString("logo"), it.optString("tvg"))
     }
 
     private fun toggleFavorite(ch: Channel) {
         val items = objects("favorites")
         val removed = items.removeAll { it.optString("url") == ch.url }
         if (!removed) items.add(
-            JSONObject().put("name", ch.name).put("url", ch.url).put("ua", ch.userAgent).put("ref", ch.referer)
+            JSONObject().put("name", ch.name).put("url", ch.url).put("ua", ch.userAgent).put("ref", ch.referer).put("logo", ch.logo).put("tvg", ch.tvgId)
         )
         save("favorites", items)
         toast(if (removed) "Rimosso dai preferiti" else "Aggiunto ai preferiti")
