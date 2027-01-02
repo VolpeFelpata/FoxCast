@@ -21,7 +21,9 @@
         <activity
             android:name=".PlayerActivity"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
-            android:screenOrientation="sensorLandscape"
+            android:screenOrientation="fullSensor"
+            android:supportsPictureInPicture="true"
+            android:launchMode="singleTask"
             android:theme="@style/Theme.AppCompat.NoActionBar"
             android:exported="false" />
 
