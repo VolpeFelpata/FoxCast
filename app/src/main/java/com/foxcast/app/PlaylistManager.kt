@@ -62,6 +62,7 @@ class PlaylistManager(
     private lateinit var adapter: BaseAdapter
     private val epg = Epg()
     private val logos = Logos()
+    private val details by lazy { DetailScreen(activity, logos) }
     private val epgRequested = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
 
     /** Chiamata all'avvio dell'app: riscarica tutte le liste salvate. */
@@ -537,9 +538,34 @@ class PlaylistManager(
 
     private fun play(ch: Channel) {
         if (ch.url.startsWith("series:")) {
-            openSeries(ch)
+            details.show(ch, true, seriesInfoApi(ch)) { openSeries(ch) }
             return
         }
+        // Film (ed episodi delle liste M3U): prima la scheda. Dirette ed episodi Xtream partono subito.
+        val path = ch.url.substringBefore('?').lowercase()
+        val xtreamEpisode = Regex("""^S\d+ E\d* ·""").containsMatchIn(ch.name)
+        val onDemand = "/movie/" in path || "/series/" in path ||
+            listOf(".mp4", ".mkv", ".avi", ".m4v").any { path.endsWith(it) }
+        if (onDemand && !xtreamEpisode) {
+            details.show(ch, "/series/" in path, movieInfoApi(ch.url)) { playNow(ch) }
+        } else {
+            playNow(ch)
+        }
+    }
+
+    private fun movieInfoApi(url: String): String? {
+        val m = Regex("""^(https?://.+?)/movie/([^/]+)/([^/]+)/(\d+)\.\w+$""").find(url) ?: return null
+        val (base, user, pass, id) = m.destructured
+        return "$base/player_api.php?username=$user&password=$pass&action=get_vod_info&vod_id=$id"
+    }
+
+    private fun seriesInfoApi(ch: Channel): String? {
+        val parts = ch.url.split(":", limit = 3)
+        val src = objects("sources").firstOrNull { it.optString("id") == parts.getOrNull(1) } ?: return null
+        return apiUrl(src, "get_series_info&series_id=${parts.getOrNull(2)}")
+    }
+
+    private fun playNow(ch: Channel) {
         val path = ch.url.substringBefore('?')
         val last = path.substringAfterLast('/')
         // .ts oppure link stile Xtream senza estensione (.../utente/password/123)
