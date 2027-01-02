@@ -198,6 +198,9 @@ class MainActivity : AppCompatActivity() {
         try {
             server.start()
             CastService.server = server
+            server.onProgress = { url, position, duration ->
+                ResumeStore.save(applicationContext, url, position, duration)
+            }
             androidx.core.content.ContextCompat.startForegroundService(this, android.content.Intent(this, CastService::class.java))
             val ip = getLocalIpAddress() ?: "IP-non-trovato"
             localServerUrl = "http://$ip:8080"
@@ -1444,15 +1447,17 @@ class MainActivity : AppCompatActivity() {
         android.app.AlertDialog.Builder(this)
             .setItems(arrayOf("Guarda su questo telefono", "Invia alla TV")) { _, which ->
                 if (which == 0) {
-                    PlayerActivity.open(this, media)
+                    ResumeStore.ask(this, media.url) { PlayerActivity.open(this, media, it) }
                 } else if (currentActiveCode.isBlank()) {
                     Toast.makeText(this, "Prima collega la TV dalla schermata iniziale", Toast.LENGTH_LONG).show()
                 } else {
-                    server.castVideo(media)
-                    playlistManager.close()
-                    homeDialog?.dismiss()
-                    openRemoteScreen()
-                    Toast.makeText(this, "Inviato alla TV!", Toast.LENGTH_SHORT).show()
+                    ResumeStore.ask(this, media.url) { startAt ->
+                        server.castVideo(media.copy(startAt = startAt / 1000.0))
+                        playlistManager.close()
+                        homeDialog?.dismiss()
+                        openRemoteScreen()
+                        Toast.makeText(this, "Inviato alla TV!", Toast.LENGTH_SHORT).show()
+                    }
                 }
             }
             .show()

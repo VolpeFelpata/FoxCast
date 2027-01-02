@@ -19,6 +19,7 @@ data class SniffedMedia(
     val userAgent: String = "",
     val cookie: String = "",
     val thumb: String = "",
+    val startAt: Double = 0.0, // secondi da cui riprendere
     val format: String = "" // "ts" per le dirette MPEG-TS
 )
 
@@ -29,6 +30,7 @@ data class MediaTrack(
 )
 
 class DeviceSession(val id: String) {
+    @Volatile var castAt: Long = 0L
     @Volatile var version: Int = 0
     @Volatile var currentPayload: String = JSONObject()
         .put("version", 0)
@@ -59,6 +61,8 @@ class LocalCastServer(
     port: Int = 8080,
     private val receiverHtml: String
 ) : NanoHTTPD(port) {
+    /** (url, posizione, durata) in millisecondi, per ricordare il punto raggiunto. */
+    @Volatile var onProgress: ((String, Long, Long) -> Unit)? = null
 
     private val sessions = ConcurrentHashMap<String, DeviceSession>()
     private val maxPlaylistBytes = 2 * 1024 * 1024 // 2 MB
@@ -110,6 +114,7 @@ class LocalCastServer(
     fun castVideo(media: SniffedMedia, deviceId: String = activeDeviceId) {
         val s = getOrCreateSession(deviceId)
         s.activeHeaders = media
+        s.castAt = System.currentTimeMillis()
         s.subOffsetSeconds = 0.0
         s.audioTracks = emptyList()
         s.hlsSubTracks = emptyList()
@@ -129,6 +134,7 @@ class LocalCastServer(
             .put("proxyUrl", proxiedUrl)
             .put("preferDirect", canTryDirect)
             .put("format", media.format)
+            .put("startAt", media.startAt)
 
         s.pushCommand(payload)
     }
@@ -294,6 +300,15 @@ class LocalCastServer(
                 deviceSession.duration = if (dur.isFinite() && dur > 0.0) dur else 0.0
                 deviceSession.isPaused = json.optBoolean("paused", true)
                 deviceSession.isStopped = false
+                // I primi secondi possono arrivare ancora dal video precedente
+                val media = deviceSession.activeHeaders
+                if (media != null && media.format.isEmpty() && System.currentTimeMillis() - deviceSession.castAt > 8000) {
+                    onProgress?.invoke(
+                        media.url,
+                        (deviceSession.currentTime * 1000).toLong(),
+                        (deviceSession.duration * 1000).toLong()
+                    )
+                }
             }
             corsJson("""{"ok":true}""")
         } catch (_: Exception) {

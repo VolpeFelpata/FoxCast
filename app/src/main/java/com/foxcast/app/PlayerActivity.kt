@@ -36,10 +36,11 @@ import androidx.media3.ui.PlayerView
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 class PlayerActivity : AppCompatActivity() {
     companion object {
-        fun open(context: Context, media: SniffedMedia) {
+        fun open(context: Context, media: SniffedMedia, startAt: Long = 0L) {
             context.startActivity(
                 Intent(context, PlayerActivity::class.java)
                     .putExtra("url", media.url)
+                    .putExtra("startAt", startAt)
                     .putExtra("ua", media.userAgent)
                     .putExtra("referer", media.referer)
             )
@@ -55,6 +56,7 @@ class PlayerActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        position = intent.getLongExtra("startAt", 0L)
         view = PlayerView(this)
         view.setShowSubtitleButton(true)
         // Nero pieno ovunque il video non arriva, notch e barre compresi
@@ -120,17 +122,18 @@ class PlayerActivity : AppCompatActivity() {
     // Un nuovo canale scelto mentre il riquadro e' aperto sostituisce quello in corso
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        val playing = player != null
+        releasePlayer() // salva il minutaggio del video precedente
         setIntent(intent)
-        position = 0L
-        if (player != null) {
-            releasePlayer()
-            startPlayer()
-        }
+        position = intent.getLongExtra("startAt", 0L)
+        if (playing) startPlayer()
     }
 
     private fun releasePlayer() {
         player?.let {
             position = if (it.isCurrentMediaItemLive) 0L else it.currentPosition
+            val url = this.intent.getStringExtra("url")
+            if (url != null && !it.isCurrentMediaItemLive) ResumeStore.save(this, url, it.currentPosition, it.duration)
             it.release()
         }
         player = null
