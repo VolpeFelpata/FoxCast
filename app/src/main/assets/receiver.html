@@ -198,6 +198,7 @@
     let tsRetryTimer = null;
     let tsRetryCount = 0;
     let payloadFormat = "";
+    let pendingStart = 0;
     let manifestLoaded = false;
     let hasStartedPlayback = false;
     let fallbackUsed = false;
@@ -695,6 +696,7 @@
       destroyYouTube();
       currentDirectUrl = payload.url || "";
       payloadFormat = payload.format || "";
+      pendingStart = Number(payload.startAt) || 0;
       currentProxyUrl = payload.proxyUrl || payload.url || "";
       waiting.style.display = "none"; playerWrap.style.display = "block";
       showSpinnerDelayed(150); clearExternalSubtitle(); closeMenu(); rawVttText = ""; currentSubOffset = 0;
@@ -713,6 +715,12 @@
     video.addEventListener("seeked", () => reportStatus());
     video.addEventListener("volumechange", updateMuteUi);
     video.addEventListener("timeupdate", updateProgress);
+    // Ripresa dal punto salvato sul telefono
+    video.addEventListener("loadedmetadata", () => {
+      if (pendingStart > 0 && pendingStart < video.duration) video.currentTime = pendingStart;
+      pendingStart = 0;
+    });
+    setInterval(() => { if (!isStopped && !ytActive && !video.paused) reportStatus(false); }, 5000);
     video.addEventListener("progress", updateProgress);
     video.addEventListener("loadedmetadata", () => { updateProgress(); reportStatus(); });
     video.addEventListener("error", () => {
