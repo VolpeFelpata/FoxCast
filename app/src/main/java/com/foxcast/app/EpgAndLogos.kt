@@ -105,35 +105,65 @@ class Epg {
 
 /** Scarica i loghi in background, ridotti e tenuti in memoria. */
 class Logos {
-    private val cache = object : LruCache<String, Bitmap>(8 * 1024 * 1024) {
+    private val cache = object : LruCache<String, Bitmap>(12 * 1024 * 1024) {
         override fun sizeOf(key: String, value: Bitmap) = value.byteCount
     }
-    private val failed = ConcurrentHashMap.newKeySet<String>()
-    private val pool = Executors.newFixedThreadPool(4)
+    private val failedAt = ConcurrentHashMap<String, Long>()
+    private val pool = Executors.newFixedThreadPool(6)
 
     fun show(url: String, view: ImageView) {
         view.tag = url
-        view.setImageBitmap(cache.get(url))
-        if (url.isBlank() || cache.get(url) != null || url in failed) return
+        val cached = cache.get(url)
+        view.setImageBitmap(cached)
+        if (cached != null || url.isBlank()) return
+        // Dopo un errore si riprova, ma non a ogni scorrimento
+        if (System.currentTimeMillis() - (failedAt[url] ?: 0L) < 60_000) return
         pool.execute {
             if (view.tag != url) return@execute // riga gia' riusata
-            val bitmap = runCatching {
-                val conn = URL(url).openConnection()
-                conn.connectTimeout = 8000
-                conn.readTimeout = 8000
-                val bytes = conn.getInputStream().use { it.readBytes() }
-                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-                var sample = 1
-                while (maxOf(bounds.outWidth, bounds.outHeight) / sample > 192) sample *= 2
-                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample })
-            }.getOrNull()
+            val bitmap = cache.get(url) ?: runCatching { decode(download(url)) }.getOrNull()
+                ?: runCatching { decode(download(url)) }.getOrNull() // secondo tentativo
             if (bitmap == null) {
-                failed.add(url)
+                failedAt[url] = System.currentTimeMillis()
             } else {
+                failedAt.remove(url)
                 cache.put(url, bitmap)
                 view.post { if (view.tag == url) view.setImageBitmap(bitmap) }
             }
         }
+    }
+
+    private fun download(address: String): ByteArray {
+        var next = address.trim().replace(" ", "%20")
+        if (next.startsWith("//")) next = "https:$next"
+        if (!next.startsWith("http", ignoreCase = true)) next = "http://$next"
+        // I reindirizzamenti tra http e https vanno seguiti a mano
+        repeat(5) {
+            val conn = URL(next).openConnection() as HttpURLConnection
+            conn.connectTimeout = 10000
+            conn.readTimeout = 15000
+            conn.instanceFollowRedirects = false
+            conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Android; Mobile; rv:140.0) Gecko/140.0 Firefox/140.0")
+            conn.setRequestProperty("Accept", "image/*,*/*")
+            try {
+                val code = conn.responseCode
+                if (code in 300..399) {
+                    next = URL(URL(next), conn.getHeaderField("Location")).toString()
+                } else {
+                    if (code !in 200..299) throw java.io.IOException("HTTP $code")
+                    return conn.inputStream.use { it.readBytes() }
+                }
+            } finally {
+                conn.disconnect()
+            }
+        }
+        throw java.io.IOException("Troppi reindirizzamenti")
+    }
+
+    private fun decode(bytes: ByteArray): Bitmap? {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        var sample = 1
+        while (maxOf(bounds.outWidth, bounds.outHeight) / sample > 192) sample *= 2
+        return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample })
     }
 }
