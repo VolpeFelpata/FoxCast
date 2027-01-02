@@ -1054,6 +1054,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun showOverflowMenu(anchor: View) {
         val popup = PopupMenu(this, anchor)
+        popup.menu.add(0, 7, 0, "Schermata iniziale")
         popup.menu.add(0, 1, 0, "Nuova scheda")
         popup.menu.add(0, 2, 1, "Cronologia")
         popup.menu.add(0, 3, 2, "Aggiorna pagina")
@@ -1075,6 +1076,7 @@ class MainActivity : AppCompatActivity() {
                     Toast.makeText(this, "Lista svuotata.", Toast.LENGTH_SHORT).show()
                 }
                 6 -> openRemoteScreen()
+                7 -> showHomeChooser(backExits = false)
             }
             true
         }
@@ -1432,6 +1434,10 @@ class MainActivity : AppCompatActivity() {
     }
 
     private var homeDialog: android.app.Dialog? = null
+    private var homeTvStatus: TextView? = null
+
+    private fun tvStatusText() =
+        if (currentActiveCode.isBlank()) "Nessuna TV collegata" else "TV collegata · codice $currentActiveCode"
 
     /** Chiede dove riprodurre: player interno o dispositivo collegato. */
     private fun playChoice(media: SniffedMedia) {
@@ -1440,7 +1446,7 @@ class MainActivity : AppCompatActivity() {
                 if (which == 0) {
                     PlayerActivity.open(this, media)
                 } else if (currentActiveCode.isBlank()) {
-                    Toast.makeText(this, "Prima apri Browser, tocca Connetti TV e inserisci il codice", Toast.LENGTH_LONG).show()
+                    Toast.makeText(this, "Prima collega la TV dalla schermata iniziale", Toast.LENGTH_LONG).show()
                 } else {
                     server.castVideo(media)
                     playlistManager.close()
@@ -1453,7 +1459,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     /** Schermata iniziale: IPTV oppure Browser. */
-    private fun showHomeChooser() {
+    private fun showHomeChooser(backExits: Boolean = true) {
+        homeDialog?.dismiss()
         val dp = { v: Int -> (v * resources.displayMetrics.density).toInt() }
         val dialog = android.app.Dialog(this, android.R.style.Theme_Material_NoActionBar)
         val root = LinearLayout(this).apply {
@@ -1462,12 +1469,16 @@ class MainActivity : AppCompatActivity() {
             setBackgroundColor(Color.parseColor("#1C1B22"))
             setPadding(dp(24), dp(24), dp(24), dp(24))
         }
+        root.addView(android.widget.ImageView(this).apply {
+            setImageResource(R.drawable.ic_launcher)
+            contentDescription = "Logo FoxCast"
+        }, LinearLayout.LayoutParams(dp(96), dp(96)).apply { bottomMargin = dp(8) })
         root.addView(TextView(this).apply {
             text = "FoxCast"
             textSize = 32f
             gravity = Gravity.CENTER
             setTextColor(Color.parseColor("#F59E0B"))
-            setPadding(0, 0, 0, dp(32))
+            setPadding(0, 0, 0, dp(24))
         })
         fun card(label: String, onClick: () -> Unit) {
             root.addView(TextView(this).apply {
@@ -1480,12 +1491,61 @@ class MainActivity : AppCompatActivity() {
                     cornerRadius = dp(20).toFloat()
                 }
                 setOnClickListener { onClick() }
-            }, LinearLayout.LayoutParams(-1, dp(150)).apply { bottomMargin = dp(16) })
+            }, LinearLayout.LayoutParams(-1, dp(110)).apply { bottomMargin = dp(14) })
         }
         card("📺  IPTV\nLe tue liste") { playlistManager.show() }
         card("🌐  Browser\nNaviga e trasmetti") { dialog.dismiss() }
-        dialog.setContentView(root)
-        dialog.setOnCancelListener { finish() }
+
+        // Collegamento TV: indirizzo della pagina web e codice
+        val tvBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(dp(16), dp(16), dp(16), dp(12))
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setStroke(dp(1), Color.parseColor("#EA580C"))
+                cornerRadius = dp(20).toFloat()
+            }
+        }
+        tvBox.addView(TextView(this).apply {
+            text = "Apri sulla TV questa pagina (tocca per copiare)"
+            textSize = 13f
+            gravity = Gravity.CENTER
+            setTextColor(Color.LTGRAY)
+        })
+        tvBox.addView(TextView(this).apply {
+            text = pairingPageUrl
+            textSize = 15f
+            gravity = Gravity.CENTER
+            setTextColor(Color.parseColor("#F59E0B"))
+            setPadding(0, dp(8), 0, dp(8))
+            setOnClickListener {
+                val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                clipboard.setPrimaryClip(android.content.ClipData.newPlainText("FoxCast", pairingPageUrl))
+                Toast.makeText(this@MainActivity, "Link copiato", Toast.LENGTH_SHORT).show()
+            }
+        })
+        val status = TextView(this).apply {
+            text = tvStatusText()
+            textSize = 13f
+            gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+        }
+        homeTvStatus = status
+        tvBox.addView(status)
+        tvBox.addView(Button(this).apply {
+            text = "Collega TV"
+            setTextColor(Color.WHITE)
+            backgroundTintList = android.content.res.ColorStateList.valueOf(Color.parseColor("#EA580C"))
+            setOnClickListener { showPairTvDialog() }
+        })
+        root.addView(tvBox, LinearLayout.LayoutParams(-1, -2))
+
+        dialog.setContentView(android.widget.ScrollView(this).apply {
+            isFillViewport = true
+            setBackgroundColor(Color.parseColor("#1C1B22"))
+            addView(root)
+        })
+        dialog.setOnCancelListener { if (backExits) finish() }
         homeDialog = dialog
         dialog.show()
     }
@@ -1546,7 +1606,7 @@ class MainActivity : AppCompatActivity() {
         val youTube = Regex("""^https?://((www|m|music)\.)?(youtube\.com/(watch\?(.*&)?v=|shorts/|live/|embed/)|youtu\.be/)[\w-]{11}""")
         if (!youTube.containsMatchIn(url)) return false
         if (currentActiveCode.isBlank()) {
-            Toast.makeText(this, "Prima tocca Connetti TV e inserisci il codice", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "Prima collega la TV dalla schermata iniziale (menu ⋮)", Toast.LENGTH_LONG).show()
             return true
         }
         server.castVideo(SniffedMedia(kind = "video", url = url, referer = "", userAgent = "", format = "youtube"))
@@ -1616,6 +1676,7 @@ class MainActivity : AppCompatActivity() {
                                 currentActiveCode = code
                                 getSharedPreferences("foxcast_pair", Context.MODE_PRIVATE).edit().putString("code", code).apply()
                                 server.selectActiveDevice(code)
+                                homeTvStatus?.text = tvStatusText()
                                 findViewById<TextView>(R.id.ipBanner).text = "TV attiva: #$code"
                                 remoteTvBadge.text = "TV #$code"
                                 updateRemotePlaybackUi()
