@@ -1,15 +1,27 @@
 package com.foxcast.app
 
+import android.app.PictureInPictureParams
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.content.res.Configuration
+import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.util.Rational
+import android.view.Gravity
+import android.view.View
 import android.view.WindowManager
+import android.widget.FrameLayout
+import android.widget.ImageButton
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.Lifecycle
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
@@ -37,21 +49,99 @@ class PlayerActivity : AppCompatActivity() {
     private var player: ExoPlayer? = null
     private lateinit var view: PlayerView
     private var position = 0L
+    private var pipButton: View? = null
+    private var wasInPip = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         view = PlayerView(this)
         view.setShowSubtitleButton(true)
-        setContentView(view)
+        // Nero pieno ovunque il video non arriva, notch e barre compresi
+        view.setBackgroundColor(Color.BLACK)
+        view.setShutterBackgroundColor(Color.BLACK)
+        window.setBackgroundDrawable(ColorDrawable(Color.BLACK))
+        @Suppress("DEPRECATION")
+        run {
+            window.statusBarColor = Color.BLACK
+            window.navigationBarColor = Color.BLACK
+        }
+        if (Build.VERSION.SDK_INT >= 28) {
+            window.attributes = window.attributes.apply {
+                layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
+        }
+
+        val root = FrameLayout(this)
+        root.setBackgroundColor(Color.BLACK)
+        root.addView(view, FrameLayout.LayoutParams(-1, -1))
+        if (packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)) {
+            val size = (48 * resources.displayMetrics.density).toInt()
+            val pip = ImageButton(this).apply {
+                setImageResource(R.drawable.ic_pip)
+                setBackgroundColor(Color.TRANSPARENT)
+                contentDescription = "Riquadro"
+                setOnClickListener { enterPip() }
+            }
+            root.addView(pip, FrameLayout.LayoutParams(size, size, Gravity.TOP or Gravity.END).apply {
+                topMargin = size / 3
+                marginEnd = size
+            })
+            pipButton = pip
+            // Il pulsante compare e scompare insieme ai comandi
+            view.setControllerVisibilityListener(PlayerView.ControllerVisibilityListener { pip.visibility = it })
+        }
+        setContentView(root)
         WindowCompat.getInsetsController(window, view).apply {
             systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
             hide(WindowInsetsCompat.Type.systemBars())
         }
     }
 
+    private fun enterPip() {
+        val video = player?.videoSize
+        val params = PictureInPictureParams.Builder()
+        if (video != null && video.width > 0 && video.height > 0) {
+            // Android accetta solo proporzioni tra 1:2.39 e 2.39:1
+            val ratio = (video.width * video.pixelWidthHeightRatio / video.height).coerceIn(0.42f, 2.39f)
+            params.setAspectRatio(Rational((ratio * 1000).toInt(), 1000))
+        }
+        val entered = runCatching { enterPictureInPictureMode(params.build()) }.getOrDefault(false)
+        if (!entered) Toast.makeText(this, "Riquadro non disponibile: controlla i permessi dell'app", Toast.LENGTH_LONG).show()
+    }
+
+    override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        wasInPip = isInPictureInPictureMode || wasInPip && lifecycle.currentState == Lifecycle.State.CREATED
+        view.useController = !isInPictureInPictureMode
+        if (isInPictureInPictureMode) pipButton?.visibility = View.GONE
+    }
+
+    // Un nuovo canale scelto mentre il riquadro e' aperto sostituisce quello in corso
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        position = 0L
+        if (player != null) {
+            releasePlayer()
+            startPlayer()
+        }
+    }
+
+    private fun releasePlayer() {
+        player?.let {
+            position = if (it.isCurrentMediaItemLive) 0L else it.currentPosition
+            it.release()
+        }
+        player = null
+    }
+
     override fun onStart() {
         super.onStart()
+        startPlayer()
+    }
+
+    private fun startPlayer() {
         val url = intent.getStringExtra("url") ?: return finish()
         val userAgent = intent.getStringExtra("ua").orEmpty()
         val referer = intent.getStringExtra("referer").orEmpty()
@@ -92,11 +182,8 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     override fun onStop() {
-        player?.let {
-            position = if (it.isCurrentMediaItemLive) 0L else it.currentPosition
-            it.release()
-        }
-        player = null
+        releasePlayer()
         super.onStop()
+        if (wasInPip) finish() // riquadro chiuso con la X
     }
 }
