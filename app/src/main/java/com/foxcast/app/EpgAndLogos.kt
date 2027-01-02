@@ -111,22 +111,24 @@ class Logos {
     private val failedAt = ConcurrentHashMap<String, Long>()
     private val pool = Executors.newFixedThreadPool(6)
 
-    fun show(url: String, view: ImageView) {
+    /** [maxSize]: lato massimo in pixel. Le locandine grandi non si tengono in memoria. */
+    fun show(url: String, view: ImageView, maxSize: Int = 192) {
         view.tag = url
-        val cached = cache.get(url)
-        view.setImageBitmap(cached)
+        val large = maxSize > 192
+        val cached = if (large) null else cache.get(url)
+        if (!large) view.setImageBitmap(cached) // la grande sostituisce l'anteprima senza lampeggi
         if (cached != null || url.isBlank()) return
         // Dopo un errore si riprova, ma non a ogni scorrimento
         if (System.currentTimeMillis() - (failedAt[url] ?: 0L) < 60_000) return
         pool.execute {
             if (view.tag != url) return@execute // riga gia' riusata
-            val bitmap = cache.get(url) ?: runCatching { decode(download(url)) }.getOrNull()
-                ?: runCatching { decode(download(url)) }.getOrNull() // secondo tentativo
+            val bitmap = runCatching { decode(download(url), maxSize) }.getOrNull()
+                ?: runCatching { decode(download(url), maxSize) }.getOrNull() // secondo tentativo
             if (bitmap == null) {
                 failedAt[url] = System.currentTimeMillis()
             } else {
                 failedAt.remove(url)
-                cache.put(url, bitmap)
+                if (!large) cache.put(url, bitmap)
                 view.post { if (view.tag == url) view.setImageBitmap(bitmap) }
             }
         }
@@ -159,11 +161,11 @@ class Logos {
         throw java.io.IOException("Troppi reindirizzamenti")
     }
 
-    private fun decode(bytes: ByteArray): Bitmap? {
+    private fun decode(bytes: ByteArray, maxSize: Int): Bitmap? {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
         var sample = 1
-        while (maxOf(bounds.outWidth, bounds.outHeight) / sample > 192) sample *= 2
+        while (maxOf(bounds.outWidth, bounds.outHeight) / sample > maxSize) sample *= 2
         return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample })
     }
 }

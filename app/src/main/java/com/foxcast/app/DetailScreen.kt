@@ -56,8 +56,8 @@ class DetailScreen(private val activity: AppCompatActivity, private val logos: L
         }
 
         val poster = ImageView(activity).apply { adjustViewBounds = true }
-        root.addView(poster, LinearLayout.LayoutParams(-1, dp(260)))
-        logos.show(ch.logo, poster)
+        root.addView(poster, LinearLayout.LayoutParams(-1, dp(360)))
+        showPoster(ch.logo, poster)
         text(ch.name, 22f, Color.WHITE).gravity = Gravity.CENTER
         val stars = text("", 18f, Color.parseColor("#F59E0B")).apply { gravity = Gravity.CENTER }
         val (title, year) = cleanTitle(ch.name)
@@ -94,7 +94,7 @@ class DetailScreen(private val activity: AppCompatActivity, private val logos: L
                         stars.text = "★".repeat(full) + "☆".repeat(5 - full) + "  %.1f/10".format(result.rating)
                     }
                     source.text = result.source
-                    if (result.poster.isNotBlank()) logos.show(result.poster, poster)
+                    if (result.poster.isNotBlank()) showPoster(result.poster, poster)
                 }
             }.start()
         }
@@ -109,6 +109,12 @@ class DetailScreen(private val activity: AppCompatActivity, private val logos: L
         })
         dialog.show()
         load()
+    }
+
+    // Le immagini di TMDB esistono in piu' misure: si chiede quella grande
+    private fun showPoster(url: String, view: ImageView) {
+        val large = url.replace(Regex("""(image\.tmdb\.org/t/p/)[^/]+/"""), "$1w780/")
+        logos.show(large, view, 1600)
     }
 
     private fun enc(value: String) = URLEncoder.encode(value.trim(), "UTF-8")
